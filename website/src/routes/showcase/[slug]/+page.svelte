@@ -1,12 +1,13 @@
 <script lang="ts">
 	import {base} from '$app/paths';
 	import Pico8Player from '$lib/Pico8Player.svelte';
-	import {gamePageUrl, gamePreviewImage} from '$lib/games';
+	import {gamePageUrl, gamePreviewImage, gameShareImage} from '$lib/games';
 	import type {PageData} from './$types';
 
 	let {data}: {data: PageData} = $props();
 	const title = $derived(`${data.game.title} · picopilot`);
 	const image = $derived(gamePreviewImage(data.game));
+	const shareImage = $derived(gameShareImage(data.game));
 </script>
 
 <svelte:head>
@@ -17,12 +18,25 @@
 	<meta property="og:title" content={data.game.title} />
 	<meta property="og:description" content={data.game.blurb} />
 	<meta property="og:url" content={gamePageUrl(data.game)} />
-	<meta name="twitter:card" content="summary" />
+	<meta
+		name="twitter:card"
+		content={image ? 'summary_large_image' : 'summary'}
+	/>
 	<meta name="twitter:title" content={data.game.title} />
 	<meta name="twitter:description" content={data.game.blurb} />
 	{#if image}
 		<meta property="og:image" content={image} />
-		<meta property="og:image:alt" content="{data.game.title} title card" />
+		<meta property="og:image:type" content="image/png" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta
+			property="og:image:alt"
+			content="{data.game.title}: title card, made with picopilot"
+		/>
+		<meta
+			name="twitter:image:alt"
+			content="{data.game.title}: title card, made with picopilot"
+		/>
 		<meta name="twitter:image" content={image} />
 	{/if}
 </svelte:head>
@@ -50,4 +64,15 @@
 	<div class="mt-6">
 		<Pico8Player game={data.game} />
 	</div>
+
+	{#if shareImage}
+		<p class="mt-4 text-sm">
+			<a
+				href={shareImage}
+				download="{data.game.slug}-picopilot.png"
+				class="text-neutral-400 hover:text-white hover:underline"
+				>Download share image (1200x630)</a
+			>
+		</p>
+	{/if}
 </section>

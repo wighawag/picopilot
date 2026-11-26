@@ -1,21 +1,24 @@
 #!/usr/bin/env node
 /**
- * Post-build step: write a link-preview image (`og.png`, 512x512) next to every
- * showcased game's `label.png` in `build/games/**`.
+ * Post-build step: write a landscape share card (`og.png`, 1200x630, the 1.91:1
+ * size X/Twitter `summary_large_image`, Facebook, Discord and LinkedIn all want)
+ * next to every showcased game's `label.png` in `build/games/**`.
  *
- * PICO-8 labels are usually 128x128, too small for link previews (Facebook wants
- * at least 200px, X/Twitter 144px), so each is scaled up by an integer factor with
- * nearest-neighbour sampling (the smallest factor reaching 512px): the pixel art
- * stays crisp. Labels that are already 512 or larger are copied as-is. Zero dependencies (node:zlib only); the output
- * lives in build/, never in the source tree.
+ * The card puts the label (PICO-8's title card, 128x128 or an integer multiple)
+ * on the left at 512x512 with nearest-neighbour sampling so the pixel art stays
+ * crisp, and on the right the game's title, its context (jam theme + time
+ * budget, or "directed build", from `meta.json`; the author is not shown) and the picopilot brand,
+ * in a PICO-8-style pixel font and palette. The image works on its own too (X
+ * shows no title under a large card), so it doubles as a postable image; the game
+ * page links it for download. Zero dependencies (node:zlib only); the output lives
+ * in build/, never in the source tree.
  */
-import {readFile, writeFile, readdir, copyFile} from 'node:fs/promises';
+import {readFile, writeFile, readdir} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {join, resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import zlib from 'node:zlib';
 
-const TARGET = 512;
 const buildGames = resolve(
 	dirname(fileURLToPath(import.meta.url)),
 	'../build/games',
@@ -124,21 +127,231 @@ function encodePng(width, height, rgb) {
 	]);
 }
 
-function upscale({width, height, rgb}, k) {
-	const w = width * k;
-	const h = height * k;
-	const out = Buffer.alloc(w * h * 3);
-	for (let y = 0; y < h; y++) {
-		for (let x = 0; x < w; x++) {
-			rgb.copy(
-				out,
-				(y * w + x) * 3,
-				(((y / k) | 0) * width + ((x / k) | 0)) * 3,
-				(((y / k) | 0) * width + ((x / k) | 0)) * 3 + 3,
-			);
+// --- A tiny RGB canvas: fill, nearest-neighbour blit, PICO-8-style pixel text. ---
+
+/** PICO-8 palette entries used by the card. */
+const C = {
+	black: [0, 0, 0],
+	darkBlue: [29, 43, 83],
+	darkGrey: [95, 87, 79],
+	lightGrey: [194, 195, 199],
+	white: [255, 241, 232],
+	pink: [255, 119, 168],
+	blue: [41, 173, 255],
+};
+
+function canvas(width, height, color) {
+	const rgb = Buffer.alloc(width * height * 3);
+	for (let i = 0; i < width * height; i++) rgb.set(color, i * 3);
+	return {width, height, rgb};
+}
+
+function fillRect(dst, x0, y0, w, h, color) {
+	for (let y = Math.max(0, y0); y < Math.min(dst.height, y0 + h); y++) {
+		for (let x = Math.max(0, x0); x < Math.min(dst.width, x0 + w); x++) {
+			dst.rgb.set(color, (y * dst.width + x) * 3);
 		}
 	}
-	return {width: w, height: h, rgb: out};
+}
+
+/** Draw `img` into the dw x dh box at (dx, dy), nearest-neighbour, sampling pixel centres. */
+function drawImage(dst, img, dx, dy, dw, dh) {
+	for (let y = 0; y < dh; y++) {
+		const sy = Math.floor(((y + 0.5) * img.height) / dh);
+		for (let x = 0; x < dw; x++) {
+			const sx = Math.floor(((x + 0.5) * img.width) / dw);
+			const s = (sy * img.width + sx) * 3;
+			img.rgb.copy(dst.rgb, ((dy + y) * dst.width + dx + x) * 3, s, s + 3);
+		}
+	}
+}
+
+/**
+ * A 3x5 caps font in the spirit of PICO-8's own (each glyph: 5 rows of 3 bits,
+ * MSB = left column). Lowercase is drawn as caps, like PICO-8 does; unknown
+ * characters render as a blank cell.
+ */
+const FONT = {
+	A: [7, 5, 7, 5, 5],
+	B: [7, 5, 6, 5, 7],
+	C: [3, 4, 4, 4, 3],
+	D: [6, 5, 5, 5, 7],
+	E: [7, 4, 6, 4, 7],
+	F: [7, 4, 6, 4, 4],
+	G: [3, 4, 4, 5, 7],
+	H: [5, 5, 7, 5, 5],
+	I: [7, 2, 2, 2, 7],
+	J: [7, 2, 2, 2, 6],
+	K: [5, 5, 6, 5, 5],
+	L: [4, 4, 4, 4, 7],
+	M: [7, 7, 5, 5, 5],
+	N: [6, 5, 5, 5, 5],
+	O: [3, 5, 5, 5, 6],
+	P: [7, 5, 7, 4, 4],
+	Q: [2, 5, 5, 6, 3],
+	R: [7, 5, 6, 5, 5],
+	S: [3, 4, 7, 1, 6],
+	T: [7, 2, 2, 2, 2],
+	U: [5, 5, 5, 5, 3],
+	V: [5, 5, 5, 7, 2],
+	W: [5, 5, 5, 7, 7],
+	X: [5, 5, 2, 5, 5],
+	Y: [5, 5, 7, 1, 7],
+	Z: [7, 1, 2, 4, 7],
+	0: [7, 5, 5, 5, 7],
+	1: [6, 2, 2, 2, 7],
+	2: [7, 1, 7, 4, 7],
+	3: [7, 1, 3, 1, 7],
+	4: [5, 5, 7, 1, 1],
+	5: [7, 4, 7, 1, 7],
+	6: [4, 4, 7, 5, 7],
+	7: [7, 1, 1, 1, 1],
+	8: [7, 5, 7, 5, 7],
+	9: [7, 5, 7, 1, 1],
+	' ': [0, 0, 0, 0, 0],
+	'.': [0, 0, 0, 0, 2],
+	',': [0, 0, 0, 2, 4],
+	'-': [0, 0, 7, 0, 0],
+	'!': [2, 2, 2, 0, 2],
+	'?': [7, 1, 3, 0, 2],
+	':': [0, 2, 0, 2, 0],
+	"'": [2, 4, 0, 0, 0],
+	'/': [1, 1, 2, 4, 4],
+	'&': [6, 6, 3, 5, 7],
+	'+': [0, 2, 7, 2, 0],
+	'(': [2, 4, 4, 4, 2],
+	')': [2, 1, 1, 1, 2],
+};
+/** Each glyph occupies a 4x6 cell (3x5 + 1px spacing), like PICO-8. */
+const textWidth = (str, scale) => Math.max(0, str.length * 4 - 1) * scale;
+
+function drawText(dst, str, x, y, scale, color, shadow) {
+	if (shadow) {
+		const d = Math.max(2, Math.round(scale / 3));
+		drawText(dst, str, x + d, y + d, scale, shadow);
+	}
+	for (const [i, ch] of [...str.toUpperCase()].entries()) {
+		const rows = FONT[ch] ?? FONT[' '];
+		for (let r = 0; r < 5; r++) {
+			for (let c = 0; c < 3; c++) {
+				if (rows[r] & (4 >> c)) {
+					fillRect(
+						dst,
+						x + (i * 4 + c) * scale,
+						y + r * scale,
+						scale,
+						scale,
+						color,
+					);
+				}
+			}
+		}
+	}
+}
+
+/** Greedy word wrap to lines of at most `maxChars` characters. */
+function wrap(str, maxChars) {
+	const lines = [];
+	let line = '';
+	for (const word of str.split(/\s+/).filter(Boolean)) {
+		const next = line ? `${line} ${word}` : word;
+		if (next.length <= maxChars || !line) line = next;
+		else {
+			lines.push(line);
+			line = word;
+		}
+	}
+	if (line) lines.push(line);
+	return lines;
+}
+
+/**
+ * Fit `str` into `width` px: the fewest lines (up to maxLines) that allow a
+ * scale of at least minScale, at the biggest such scale (<= maxScale). Falls
+ * back to whatever scale wraps it into maxLines.
+ */
+function fitText(str, width, {maxScale, minScale, maxLines}) {
+	const at = (scale) => {
+		const maxChars = Math.floor((width / scale + 1) / 4);
+		const lines = wrap(str, maxChars);
+		return lines.every((l) => l.length <= maxChars) ? lines : undefined;
+	};
+	for (let n = 1; n <= maxLines; n++) {
+		for (let scale = maxScale; scale >= minScale; scale--) {
+			const lines = at(scale);
+			if (lines && lines.length <= n) return {scale, lines};
+		}
+	}
+	for (let scale = minScale - 1; scale > 1; scale--) {
+		const lines = at(scale);
+		if (lines && lines.length <= maxLines) return {scale, lines};
+	}
+	return {scale: 1, lines: wrap(str, Math.floor((width + 1) / 4))};
+}
+
+// --- The card. ---
+
+const W = 1200;
+const H = 630;
+const PAD = 59; // (630 - 512) / 2: the 4x label sits vertically centred.
+const LABEL = 512;
+
+/**
+ * Lay out the 1200x630 card: the label (4x, framed like a console screen) on
+ * the left; on the right the title, a context line (jam theme + time budget, or
+ * the directed-build credit) and the picopilot brand at the bottom.
+ */
+function renderCard({label, meta, logo}) {
+	const card = canvas(W, H, C.black);
+	const frame = 12;
+	fillRect(
+		card,
+		PAD - frame,
+		PAD - frame,
+		LABEL + 2 * frame,
+		LABEL + 2 * frame,
+		C.darkBlue,
+	);
+	drawImage(card, label, PAD, PAD, LABEL, LABEL);
+
+	const x = PAD + LABEL + frame + 48;
+	const width = W - PAD - x;
+	let y = PAD + 8;
+
+	const title = fitText(meta.title ?? '', width, {
+		maxScale: 12,
+		minScale: 9,
+		maxLines: 3,
+	});
+	for (const line of title.lines) {
+		drawText(card, line, x, y, title.scale, C.white, C.darkBlue);
+		y += 7 * title.scale;
+	}
+	y += 3 * title.scale;
+
+	const context =
+		meta.track === 'directed'
+			? [['directed build', C.blue]]
+			: [
+					[meta.theme ? `${meta.theme} jam` : 'game jam', C.blue],
+					[meta.runtime ? `made in ${meta.runtime}` : '', C.lightGrey],
+				];
+	const small = 5;
+	for (const [text, color] of context) {
+		for (const line of wrap(text, Math.floor((width / small + 1) / 4))) {
+			drawText(card, line, x, y, small, color);
+			y += 8 * small;
+		}
+	}
+
+	// Brand, bottom-aligned with the label's frame.
+	const logoSize = 96;
+	const by = PAD + LABEL - logoSize;
+	if (logo) drawImage(card, logo, x, by, logoSize, logoSize);
+	const bx = logo ? x + logoSize + 24 : x;
+	drawText(card, 'made with', bx, by + 18, 4, C.lightGrey);
+	drawText(card, 'picopilot', bx, by + 18 + 36, 6, C.pink, C.darkBlue);
+	return card;
 }
 
 async function* labels(dir) {
@@ -153,17 +366,26 @@ if (!existsSync(buildGames)) {
 	console.log('[og] no build/games folder, nothing to do');
 	process.exit(0);
 }
+const logoPath = resolve(buildGames, '../../../brand/logo-render.png');
+const logo = existsSync(logoPath)
+	? decodePng(await readFile(logoPath))
+	: undefined;
 let n = 0;
-for await (const label of labels(buildGames)) {
-	const out = join(dirname(label), 'og.png');
-	const img = decodePng(await readFile(label));
-	if (img.width >= TARGET) {
-		await copyFile(label, out);
-	} else {
-		const k = Math.ceil(TARGET / img.width);
-		const big = upscale(img, k);
-		await writeFile(out, encodePng(big.width, big.height, big.rgb));
-	}
+for await (const labelPath of labels(buildGames)) {
+	const dir = dirname(labelPath);
+	const metaPath = join(dir, 'meta.json');
+	const meta = existsSync(metaPath)
+		? JSON.parse(await readFile(metaPath, 'utf8'))
+		: {};
+	const card = renderCard({
+		label: decodePng(await readFile(labelPath)),
+		meta,
+		logo,
+	});
+	await writeFile(
+		join(dir, 'og.png'),
+		encodePng(card.width, card.height, card.rgb),
+	);
 	n++;
 }
-console.log(`[og] wrote ${n} preview image(s)`);
+console.log(`[og] wrote ${n} preview card(s) (${W}x${H})`);
