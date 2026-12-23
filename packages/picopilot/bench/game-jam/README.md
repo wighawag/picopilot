@@ -29,6 +29,8 @@ Options: `--theme <t>` (else random from `themes.txt`), `--minutes <n>` (default
 - `judge.md`: the judge rubric.
 - `themes.txt`: the generic theme bank.
 - `<workdir>/main.p8`, `JAM.md`, `bench-artifacts/`: an entry's output.
+- `bench-artifacts/plays/0001`, `0002`, ...: every `playtest run` the agent made, in order, each with the cart as it was then. `picopilot playtest replay <dir>` plays one again. Live sessions (`playtest start`) are not recorded.
+- `bench-artifacts/replay/`: the harness's own capture run, recorded the same way.
 
 ## Known rough edges (v1 prototype)
 

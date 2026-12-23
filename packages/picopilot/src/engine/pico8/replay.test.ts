@@ -6,6 +6,7 @@ import {
 	parseReplay,
 	type Replay,
 	ReplayError,
+	selfContainedCart,
 	serializeReplay,
 } from './replay.js';
 
@@ -95,6 +96,15 @@ describe('cartContentHash', () => {
 		const a = cartContentHash(scaffold, () => 'x=1');
 		expect(cartContentHash(scaffold, () => 'x=1')).toBe(a);
 		expect(cartContentHash(scaffold, () => 'x=2')).not.toBe(a);
+	});
+
+	it('is the same for the self-contained copy, which needs no includes', () => {
+		for (const lua of ['x=1', 'x=1\n', 'x=1\n\n']) {
+			const text = `${scaffold}__gfx__\n0011\n`;
+			const copy = selfContainedCart(text, () => lua);
+			expect(copy).not.toContain('#include');
+			expect(cartContentHash(copy)).toBe(cartContentHash(text, () => lua));
+		}
 	});
 
 	it('changes when the sprites change, but not when a label is baked in', () => {

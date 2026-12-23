@@ -1,14 +1,25 @@
 import {
+	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	statSync,
 	writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
-import {isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from 'node:path';
 import {type Cli, Cli as IncurCli, z} from 'incur';
+import {CartParseError} from '../engine/cart/index.js';
 import {
 	buildDriveHarness,
 	cartContentHash,
@@ -24,8 +35,13 @@ import {
 	PICO8_NOT_FOUND_MARKER,
 	parseButtons,
 	parseInputScript,
+	parseReplay,
+	type Replay,
+	REPLAY_CART_FILE,
 	REPLAY_FILE,
-	type ReplayShot,
+	ReplayError,
+	type ScriptedPress,
+	selfContainedCart,
 	serializeReplay,
 	SessionClient,
 	SessionRegistry,
@@ -40,6 +56,7 @@ import {
 	createShellAdapterFactory,
 	PICO8_ENV,
 	type Pico8AdapterFactory,
+	pico8NotFoundError,
 } from './pico8-env.js';
 import {makeReadInclude} from './cart-includes.js';
 import {VERSION} from '../version.js';
@@ -111,9 +128,41 @@ export function registerPlaytest(
 	cli.command(buildPlaytestGroup(adapterFactory));
 }
 
+/** What a whole driven run reports (`run` and `replay`). */
+const RUN_OUTPUT = z.object({
+	screenshots: z
+		.array(z.string())
+		.describe(
+			'Absolute paths of the gameplay PNG screenshots the driven cart produced.',
+		),
+	printh: z
+		.string()
+		.describe('Captured stdout (the cart ACKs + printh + the sentinel).'),
+	exitReason: z
+		.enum(['sentinel', 'timeout', 'exit'])
+		.describe(
+			'sentinel = cart signalled done; timeout = backstop fired; exit = PICO-8 quit.',
+		),
+	shotDir: z.string().describe('The dir screenshots were written to.'),
+	steps: z
+		.number()
+		.int()
+		.describe('The number of driven-run command blocks sent to the cart.'),
+	shotCount: z
+		.number()
+		.int()
+		.describe(
+			'The number of screenshots the script requested (SHOT commands).',
+		),
+	seeded: z
+		.boolean()
+		.describe('Whether a --seed was injected (deterministic replay).'),
+});
+
 /**
  * Builds the `playtest` command GROUP: `playtest run <cart>` (the one-shot
- * driver, US #1-5,7-11) plus the resumable LIVE session verbs `start`/`step`/
+ * driver, US #1-5,7-11), `playtest replay` (a recorded run again, ADR-0021), plus
+ * the resumable LIVE session verbs `start`/`step`/
  * `input`/`shot`/`stop`/`status` (US #6). `playtest` is a verb group (not a bare
  * `playtest <cart>`) because the resumable session needs first-class sibling verbs
  * that a bare positional-arg root would swallow; see the ## Decisions note in the
@@ -123,7 +172,7 @@ export function registerPlaytest(
 function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 	const playtest = IncurCli.create('playtest', {
 		description:
-			'Drive an arbitrary cart through input and capture LIVE gameplay (not the title). `playtest run <cart>` is a one-shot scripted drive; `start`/`step`/`input`/`shot`/`stop` are a resumable LIVE session you play across turns. Transforms a throwaway copy of the cart (btn/btnp -> serial, harness-owned frame loop); your cart is untouched. Requires PICO-8.',
+			'Drive an arbitrary cart through input and capture LIVE gameplay (not the title). `playtest run <cart>` is a one-shot scripted drive (--record keeps it, `replay` plays it again); `start`/`step`/`input`/`shot`/`stop` are a resumable LIVE session you play across turns. Transforms a throwaway copy of the cart (btn/btnp -> serial, harness-owned frame loop); your cart is untouched. Requires PICO-8.',
 	});
 
 	playtest.command('run', {
@@ -163,13 +212,13 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 				.string()
 				.optional()
 				.describe(
-					'Where PICO-8 writes gameplay screenshots (-desktop). Defaults to an isolated temp dir (or <record>/shots with --record); NEVER ~/Desktop.',
+					"Where PICO-8 writes gameplay screenshots (-desktop). Defaults to an isolated temp dir (or the recording's shots/ with --record); NEVER ~/Desktop.",
 				),
 			record: z
 				.string()
 				.optional()
 				.describe(
-					'Keep this run: write <dir>/replay.json (the cart hash, the exact input timeline, frames, seed and screenshots). Refused if the dir already holds a replay. Add --seed if the cart uses rnd(), or the same input may not play out the same way.',
+					'Keep this run in <dir>: replay.json (the exact input timeline, frames, seed), a copy of the cart and the screenshots. `playtest replay <dir>` plays it again. Refused if the dir already holds a recording. Add --seed if the cart uses rnd(), or the same input may not play out the same way.',
 				),
 			sentinel: z
 				.string()
@@ -186,39 +235,14 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 					'Safety backstop: kill PICO-8 after this many ms if it never signals.',
 				),
 		}),
-		env: PLAYTEST_ENV,
-		output: z.object({
-			screenshots: z
-				.array(z.string())
-				.describe(
-					'Absolute paths of the gameplay PNG screenshots the driven cart produced.',
-				),
-			printh: z
-				.string()
-				.describe('Captured stdout (the cart ACKs + printh + the sentinel).'),
-			exitReason: z
-				.enum(['sentinel', 'timeout', 'exit'])
-				.describe(
-					'sentinel = cart signalled done; timeout = backstop fired; exit = PICO-8 quit.',
-				),
-			shotDir: z.string().describe('The dir screenshots were written to.'),
-			steps: z
-				.number()
-				.int()
-				.describe('The number of driven-run command blocks sent to the cart.'),
-			shotCount: z
-				.number()
-				.int()
-				.describe(
-					'The number of screenshots the script requested (SHOT commands).',
-				),
-			seeded: z
-				.boolean()
-				.describe('Whether a --seed was injected (deterministic replay).'),
+		env: PLAYTEST_RUN_ENV,
+		output: RUN_OUTPUT.extend({
 			replay: z
 				.string()
 				.optional()
-				.describe('With --record: the absolute path of the replay.json.'),
+				.describe(
+					'When the run was recorded: the absolute path of its replay.json.',
+				),
 		}),
 		examples: [
 			{description: 'Playtest main.p8 with the generic driver (one-shot)'},
@@ -252,17 +276,257 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 		},
 	});
 
+	playtest.command('replay', {
+		description:
+			'Play a recorded run again: the same cart, input, frames, seed and screenshots as `playtest run --record` kept. Plays the copy of the cart in the recording, so it works after the game has changed; --cart plays the same input on another cart (did the fix change the outcome?). A cart that uses rnd() unseeded or reads the clock may play differently. Requires PICO-8.',
+		args: z.object({
+			replay: z
+				.string()
+				.describe('The recording: its dir, or the replay.json in it.'),
+		}),
+		options: z.object({
+			cart: z
+				.string()
+				.optional()
+				.describe(
+					'Play the recorded input on this cart instead of the recorded one.',
+				),
+			shotDir: z
+				.string()
+				.optional()
+				.describe(
+					'Where PICO-8 writes the screenshots. Defaults to an isolated temp dir, so the recorded ones are kept.',
+				),
+			backstopMs: z
+				.number()
+				.int()
+				.positive()
+				.default(DEFAULT_BACKSTOP_MS)
+				.describe(
+					'Safety backstop: kill PICO-8 after this many ms if it never signals.',
+				),
+		}),
+		env: PLAYTEST_ENV,
+		output: RUN_OUTPUT.extend({
+			cart: z.string().describe('The cart that was played.'),
+			cartMatches: z
+				.boolean()
+				.describe(
+					'Whether that is the cart that was recorded (false only with --cart).',
+				),
+			currentCart: z
+				.enum(['same', 'changed', 'missing'])
+				.describe(
+					'The cart the run was recorded from, as it is now, against the recording.',
+				),
+			recorded: z
+				.object({
+					exitReason: z.enum(['sentinel', 'timeout', 'exit']),
+					screenshots: z.array(z.string()),
+				})
+				.describe('What the recorded run produced, to compare against.'),
+		}),
+		examples: [
+			{
+				description: 'Play a recorded run again',
+				args: {replay: 'replays/first-jump'},
+			},
+			{
+				description: 'Play its input on the current game',
+				args: {replay: 'replays/first-jump'},
+				options: {cart: 'main.p8'},
+			},
+		],
+		async run(ctx: any) {
+			return runReplay(
+				{
+					args: ctx.args,
+					options: ctx.options,
+					env: ctx.env,
+					error: ctx.error,
+					ok: ctx.ok as (value: unknown, extra?: unknown) => never,
+				},
+				adapterFactory,
+			);
+		},
+	});
+
 	registerSessionVerbs(playtest as unknown as Cli.Cli);
 	return playtest as unknown as Cli.Cli;
 }
 
+/**
+ * When set, every `playtest run` without its own `--record` is recorded into a
+ * fresh numbered dir under it. For a harness that wants every run an agent makes
+ * (the game-jam bench) without relying on the agent to ask.
+ */
+const RECORD_DIR_ENV = 'PICOPILOT_PLAYTEST_RECORD_DIR';
+
 /** The env schema the whole `playtest` group shares (locates the binary, isolated). */
 const PLAYTEST_ENV = PICO8_ENV;
 
+/** What the commands that drive a whole run at once also read. */
+const PLAYTEST_RUN_ENV = PLAYTEST_ENV.extend({
+	[RECORD_DIR_ENV]: z
+		.string()
+		.optional()
+		.describe(
+			'Record every `playtest run` that has no --record of its own into a numbered dir (0001, 0002, ...) under this one.',
+		),
+});
+
+/** A structured command failure (incur's `error(...)` payload). */
+interface CommandError {
+	code: string;
+	message: string;
+	exitCode: number;
+}
+
+/** One whole run to drive: everything resolved, no defaults left to apply. */
+interface DrivePlan {
+	readonly cartText: string;
+	readonly readInclude?: (includePath: string) => string | undefined;
+	readonly presses: readonly ScriptedPress[];
+	readonly frames: number;
+	readonly shotFrames: readonly number[];
+	readonly seed?: number;
+	readonly sentinel: string;
+	readonly backstopMs: number;
+	/** Picks the shot dir; called only once the plan is known to be drivable. */
+	readonly shotDir: () => string;
+}
+
+/** The part of the envelope `run` and `replay` share. */
+interface DriveOutcome {
+	readonly screenshots: string[];
+	readonly printh: string;
+	readonly exitReason: 'sentinel' | 'timeout' | 'exit';
+	readonly shotDir: string;
+	readonly steps: number;
+	readonly shotCount: number;
+	readonly seeded: boolean;
+}
+
 /**
- * The ONE-SHOT root handler (unchanged behaviour from the one-shot task): build
- * the throwaway driven cart, pipe the whole scripted input as fixed-size blocks,
- * capture the SHOT screenshots, return one structured envelope.
+ * Drives one planned run: build the throwaway driven cart, pipe the whole script
+ * as fixed-size blocks, collect the screenshots. The ONE drive path behind both
+ * `playtest run` and `playtest replay` (ADR-0021), so a replay cannot drift from
+ * the run it repeats.
+ */
+async function drivePlan(
+	plan: DrivePlan,
+	adapter: Pico8Adapter,
+): Promise<
+	| {
+			ok: true;
+			outcome: DriveOutcome;
+			/** The shots THIS run wrote (a reused shot dir may hold older ones). */
+			shots: {frame: number; path: string}[];
+	  }
+	| {ok: false; error: CommandError}
+> {
+	let harness;
+	try {
+		harness = buildDriveHarness(plan.cartText, {
+			presses: plan.presses,
+			frames: plan.frames,
+			shotFrames: plan.shotFrames,
+			seed: plan.seed,
+			sentinel: plan.sentinel,
+			readInclude: plan.readInclude,
+		});
+	} catch (e) {
+		if (e instanceof DriveError) {
+			return {
+				ok: false,
+				error: {code: e.code, message: e.message, exitCode: 1},
+			};
+		}
+		throw e;
+	}
+
+	const shotDir = plan.shotDir();
+	mkdirSync(shotDir, {recursive: true});
+	const drivenCart = join(shotDir, 'driven.p8');
+	writeFileSync(drivenCart, harness.cartText);
+
+	const expected = [...plan.shotFrames]
+		.sort((a, b) => a - b)
+		.map((frame, i) => {
+			const path = join(shotDir, `${harness.shotBasename}${i}.png`);
+			return {frame, path, before: modifiedAt(path)};
+		});
+
+	const result = await adapter.drive({
+		cartPath: drivenCart,
+		shotDir,
+		blocks: harness.blocks,
+		sentinel: plan.sentinel,
+		backstopMs: plan.backstopMs,
+	});
+	if (!result.ok) return {ok: false, error: pico8NotFoundError(result)};
+
+	return {
+		ok: true,
+		outcome: {
+			screenshots: [...result.value.screenshots],
+			printh: result.value.printh,
+			exitReason: result.value.exitReason,
+			shotDir,
+			steps: harness.script.length,
+			shotCount: harness.shotCount,
+			seeded: plan.seed !== undefined,
+		},
+		shots: expected
+			.filter(({path, before}) => {
+				const after = modifiedAt(path);
+				return after !== undefined && after !== before;
+			})
+			.map(({frame, path}) => ({frame, path})),
+	};
+}
+
+/** The next steps to offer when a driven run hit the backstop. */
+function timeoutCta(exitReason: DriveOutcome['exitReason']) {
+	if (exitReason !== 'timeout') return undefined;
+	return {
+		cta: {
+			description:
+				'The driven cart never printed the done-sentinel (backstop fired). Check for a fault:',
+			commands: [
+				{
+					command: 'verify',
+					description: 'Run the static gate (tokens + lint + integrity).',
+				},
+				{
+					command: 'run',
+					description: 'Boot the cart on its own to see what it draws.',
+				},
+			],
+		},
+	};
+}
+
+/** Creates the next free numbered dir under `root` (safe with parallel runs). */
+function nextRecordDir(root: string): string {
+	mkdirSync(root, {recursive: true});
+	const taken = readdirSync(root)
+		.filter((name) => /^\d+$/.test(name))
+		.map(Number);
+	for (let n = Math.max(0, ...taken) + 1; ; n++) {
+		const dir = join(root, String(n).padStart(4, '0'));
+		try {
+			mkdirSync(dir);
+			return dir;
+		} catch (e) {
+			if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+		}
+	}
+}
+
+/**
+ * The ONE-SHOT handler: resolve the input and the defaults into a
+ * {@link DrivePlan}, drive it, and keep the run when asked to.
  */
 async function runOneShot<R>(
 	ctx: {
@@ -276,8 +540,8 @@ async function runOneShot<R>(
 			sentinel: string;
 			backstopMs: number;
 		};
-		env: {PICO8_PATH?: string; PATH?: string};
-		error: (e: {code: string; message: string; exitCode: number}) => R;
+		env: {PICO8_PATH?: string; PATH?: string; [RECORD_DIR_ENV]?: string};
+		error: (e: CommandError) => R;
 		ok: (value: unknown, extra?: unknown) => R;
 	},
 	adapterFactory: Pico8AdapterFactory,
@@ -293,17 +557,20 @@ async function runOneShot<R>(
 		});
 	}
 
-	const recordDir =
+	let recordDir =
 		options.record !== undefined ? resolvePath(options.record) : undefined;
-	const replayPath =
-		recordDir !== undefined ? join(recordDir, REPLAY_FILE) : undefined;
-	if (replayPath !== undefined && existsSync(replayPath)) {
-		return error({
-			code: 'playtest-replay-exists',
-			message: `${replayPath} already holds a recorded run; record into another dir, or delete that one first`,
-			exitCode: 1,
-		});
+	if (recordDir !== undefined) {
+		for (const name of [REPLAY_FILE, REPLAY_CART_FILE]) {
+			const path = join(recordDir, name);
+			if (!existsSync(path)) continue;
+			return error({
+				code: 'playtest-replay-exists',
+				message: `${path} already exists (a recorded run is never overwritten); record into another dir, or delete that one first`,
+				exitCode: 1,
+			});
+		}
 	}
+	const recordRoot = env[RECORD_DIR_ENV];
 
 	// Resolve the defaults HERE, so a recording holds the run that was played.
 	let presses = GENERIC_INPUT;
@@ -320,123 +587,208 @@ async function runOneShot<R>(
 		}
 	}
 
-	let harness;
-	let cartHash: string | undefined;
-	try {
-		const cartText = readFileSync(cartPath, 'utf8');
-		const readInclude = makeReadInclude(cartPath);
-		harness = buildDriveHarness(cartText, {
+	// Every include is read ONCE, so the recorded cart is exactly the driven one
+	// even if the game is edited while it plays.
+	const cartText = readFileSync(cartPath, 'utf8');
+	const readInclude = memoize(makeReadInclude(cartPath));
+
+	const driven = await drivePlan(
+		{
+			cartText,
+			readInclude,
 			presses,
 			frames,
 			shotFrames,
 			seed: options.seed,
 			sentinel: options.sentinel,
-			readInclude,
+			backstopMs: options.backstopMs,
+			shotDir() {
+				if (recordDir === undefined && recordRoot) {
+					recordDir = nextRecordDir(resolvePath(recordRoot));
+				}
+				if (options.shotDir !== undefined) return resolvePath(options.shotDir);
+				if (recordDir !== undefined) return join(recordDir, 'shots');
+				return mkdtempSync(join(tmpdir(), 'picopilot-playtest-'));
+			},
+		},
+		adapterFactory(env as NodeJS.ProcessEnv),
+	);
+	if (!driven.ok) return error(driven.error);
+
+	let replay: string | undefined;
+	if (recordDir !== undefined) {
+		// The recording keeps its OWN shots: a shared --shot-dir is overwritten by
+		// the next run.
+		const keptDir = join(recordDir, 'shots');
+		mkdirSync(keptDir, {recursive: true});
+		const shots = driven.shots.map(({frame, path}) => {
+			const kept = join(keptDir, basename(path));
+			if (kept !== path) copyFileSync(path, kept);
+			return {frame, file: portablePath(recordDir as string, kept)};
 		});
-		// Hashed BEFORE the run, so an edit made while it plays is not recorded.
-		if (recordDir !== undefined) {
-			cartHash = cartContentHash(cartText, readInclude);
-		}
-	} catch (e) {
-		if (e instanceof DriveError) {
-			return error({code: e.code, message: e.message, exitCode: 1});
-		}
-		throw e;
-	}
-
-	const shotDir =
-		options.shotDir !== undefined
-			? resolvePath(options.shotDir)
-			: recordDir !== undefined
-				? join(recordDir, 'shots')
-				: mkdtempSync(join(tmpdir(), 'picopilot-playtest-'));
-	if (!existsSync(shotDir)) mkdirSync(shotDir, {recursive: true});
-
-	const drivenCart = join(shotDir, 'driven.p8');
-	writeFileSync(drivenCart, harness.cartText);
-
-	const shotFiles = shotFrames.map((frame, i) => {
-		const path = join(shotDir, `${harness.shotBasename}${i}.png`);
-		return {frame, path, before: modifiedAt(path)};
-	});
-
-	const adapter = adapterFactory(env as NodeJS.ProcessEnv);
-	const result = await adapter.drive({
-		cartPath: drivenCart,
-		shotDir,
-		blocks: harness.blocks,
-		sentinel: options.sentinel,
-		backstopMs: options.backstopMs,
-	});
-
-	if (!result.ok) {
-		return error({
-			code: result.reason,
-			message: `PICO-8 is not installed. ${result.remedy} (needs: ${result.needs.join(', ')})`,
-			exitCode: 1,
-		});
-	}
-
-	const {screenshots, printh, exitReason} = result.value;
-
-	if (
-		recordDir !== undefined &&
-		replayPath !== undefined &&
-		cartHash !== undefined
-	) {
-		// Only the shots THIS run wrote: a reused --shot-dir may hold older ones.
-		const shots: ReplayShot[] = shotFiles
-			.filter(({path, before}) => {
-				const after = modifiedAt(path);
-				return after !== undefined && after !== before;
-			})
-			.map(({frame, path}) => ({frame, file: portablePath(recordDir, path)}));
-		mkdirSync(recordDir, {recursive: true});
 		writeFileSync(
-			replayPath,
+			join(recordDir, REPLAY_CART_FILE),
+			selfContainedCart(cartText, readInclude),
+		);
+		replay = join(recordDir, REPLAY_FILE);
+		writeFileSync(
+			replay,
 			serializeReplay({
 				tool: VERSION,
-				cart: {path: portablePath(recordDir, cartPath), sha256: cartHash},
+				cart: {
+					path: portablePath(recordDir, cartPath),
+					sha256: cartContentHash(cartText, readInclude),
+				},
 				input: formatInputScript(presses),
 				frames,
 				shotFrames,
 				seed: options.seed ?? null,
-				result: {exitReason, shots},
+				result: {exitReason: driven.outcome.exitReason, shots},
 			}),
 		);
 	}
 
-	const cta =
-		exitReason === 'timeout'
-			? {
-					description:
-						'The driven cart never printed the done-sentinel (backstop fired). Check for a fault:',
-					commands: [
-						{
-							command: 'verify',
-							description: 'Run the static gate (tokens + lint + integrity).',
-						},
-						{
-							command: 'run',
-							description: 'Boot the cart on its own to see what it draws.',
-						},
-					],
-				}
-			: undefined;
+	return ok(
+		{...driven.outcome, ...(replay !== undefined ? {replay} : {})},
+		timeoutCta(driven.outcome.exitReason),
+	);
+}
+
+/**
+ * The `playtest replay` handler: drive a recorded run again. It plays the cart
+ * kept in the recording (or `--cart`), and says whether that is the recorded
+ * cart and whether the game has changed since (ADR-0021).
+ */
+async function runReplay<R>(
+	ctx: {
+		args: {replay: string};
+		options: {cart?: string; shotDir?: string; backstopMs: number};
+		env: {PICO8_PATH?: string; PATH?: string};
+		error: (e: CommandError) => R;
+		ok: (value: unknown, extra?: unknown) => R;
+	},
+	adapterFactory: Pico8AdapterFactory,
+): Promise<R> {
+	const {args, options, env, error, ok} = ctx;
+	const given = resolvePath(args.replay);
+	const path = statSync(given, {throwIfNoEntry: false})?.isDirectory()
+		? join(given, REPLAY_FILE)
+		: given;
+	if (!existsSync(path)) {
+		return error({
+			code: 'playtest-replay-not-found',
+			message: `no replay at ${path} (record one with \`playtest run --record <dir>\`)`,
+			exitCode: 1,
+		});
+	}
+
+	let replay: Replay;
+	try {
+		replay = parseReplay(readFileSync(path, 'utf8'));
+	} catch (e) {
+		if (e instanceof ReplayError) {
+			return error({
+				code: e.code,
+				message: `${path}: ${e.message}`,
+				exitCode: 1,
+			});
+		}
+		throw e;
+	}
+
+	const dir = dirname(path);
+	const cartPath =
+		options.cart !== undefined
+			? resolvePath(options.cart)
+			: join(dir, REPLAY_CART_FILE);
+	if (!existsSync(cartPath)) {
+		return error({
+			code: 'cart-not-found',
+			message:
+				options.cart !== undefined
+					? `no cart at ${cartPath}`
+					: `the recording has lost its cart (${cartPath}); pass --cart <path> to play its input on another one`,
+			exitCode: 1,
+		});
+	}
+
+	const cartText = readFileSync(cartPath, 'utf8');
+	const readInclude = memoize(makeReadInclude(cartPath));
+	const cartMatches = hashOf(cartText, readInclude) === replay.cart.sha256;
+	if (!cartMatches && options.cart === undefined) {
+		return error({
+			code: 'playtest-replay-cart-changed',
+			message: `${cartPath} is not the cart that was recorded (its content hash differs from ${replay.cart.sha256}); pass --cart ${cartPath} to play it anyway`,
+			exitCode: 1,
+		});
+	}
+
+	const driven = await drivePlan(
+		{
+			cartText,
+			readInclude,
+			presses: parseInputScript(replay.input),
+			frames: replay.frames,
+			shotFrames: replay.shotFrames,
+			seed: replay.seed ?? undefined,
+			sentinel: DONE_SENTINEL,
+			backstopMs: options.backstopMs,
+			shotDir: () =>
+				options.shotDir !== undefined
+					? resolvePath(options.shotDir)
+					: mkdtempSync(join(tmpdir(), 'picopilot-replay-')),
+		},
+		adapterFactory(env as NodeJS.ProcessEnv),
+	);
+	if (!driven.ok) return error(driven.error);
 
 	return ok(
 		{
-			screenshots: [...screenshots],
-			printh,
-			exitReason,
-			shotDir,
-			steps: harness.script.length,
-			shotCount: harness.shotCount,
-			seeded: options.seed !== undefined,
-			...(replayPath !== undefined ? {replay: replayPath} : {}),
+			...driven.outcome,
+			cart: cartPath,
+			cartMatches,
+			currentCart: currentCartState(resolve(dir, replay.cart.path), replay),
+			recorded: {
+				exitReason: replay.result.exitReason,
+				screenshots: replay.result.shots.map(({file}) => resolve(dir, file)),
+			},
 		},
-		cta === undefined ? undefined : {cta},
+		timeoutCta(driven.outcome.exitReason),
 	);
+}
+
+/** How the cart a run was recorded from compares with the recording today. */
+function currentCartState(
+	path: string,
+	replay: Replay,
+): 'same' | 'changed' | 'missing' {
+	if (!existsSync(path)) return 'missing';
+	const hash = hashOf(readFileSync(path, 'utf8'), makeReadInclude(path));
+	return hash === replay.cart.sha256 ? 'same' : 'changed';
+}
+
+/** {@link cartContentHash}, or `undefined` for text that is not a cart. */
+function hashOf(
+	cartText: string,
+	readInclude: (includePath: string) => string | undefined,
+): string | undefined {
+	try {
+		return cartContentHash(cartText, readInclude);
+	} catch (e) {
+		if (e instanceof CartParseError) return undefined;
+		throw e;
+	}
+}
+
+/** `read`, asking for each include only once. */
+function memoize(
+	read: (includePath: string) => string | undefined,
+): (includePath: string) => string | undefined {
+	const seen = new Map<string, string | undefined>();
+	return (includePath) => {
+		if (!seen.has(includePath)) seen.set(includePath, read(includePath));
+		return seen.get(includePath);
+	};
 }
 
 // ---------------------------------------------------------------------------

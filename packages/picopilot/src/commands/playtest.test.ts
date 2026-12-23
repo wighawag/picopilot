@@ -5,6 +5,7 @@ import {
 	readFileSync,
 	readdirSync,
 	mkdirSync,
+	rmSync,
 	utimesSync,
 	writeFileSync,
 } from 'node:fs';
@@ -402,8 +403,37 @@ describe('picopilot playtest run --record', () => {
 		);
 		expect(result).toEqual({
 			exitReason: 'timeout',
-			shots: [{frame: 12, file: '../shots/play0.png'}],
+			shots: [{frame: 12, file: 'shots/play0.png'}],
 		});
+	});
+
+	it('keeps its own shots when the --shot-dir is reused', async () => {
+		const shotDir = join(dir, 'shots');
+		await runPlaytest(shooting(['play0.png']), record('--shot-dir', shotDir));
+		writeFileSync(join(shotDir, 'play0.png'), 'the next run');
+		expect(readFileSync(join(dir, 'rec', 'shots', 'play0.png'), 'utf8')).toBe(
+			'png',
+		);
+	});
+
+	it('PICOPILOT_PLAYTEST_RECORD_DIR records each run into its own dir', async () => {
+		const root = join(dir, 'plays');
+		const env = {PATH: '/x', PICOPILOT_PLAYTEST_RECORD_DIR: root};
+		const plain = ['playtest', 'run', cartPath, '--json'];
+		const runs = await Promise.all(
+			[1, 2, 3].map(() => runPlaytest(shooting(['play0.png']), plain, env)),
+		);
+		const paths = runs.map(({stdout}) => JSON.parse(stdout).replay).sort();
+		expect(paths).toEqual(
+			['0001', '0002', '0003'].map((n) => join(root, n, 'replay.json')),
+		);
+		// An explicit --record wins, and a refused run takes no number.
+		const explicit = await runPlaytest(shooting([]), record(), env);
+		expect(JSON.parse(explicit.stdout).replay).toBe(
+			join(dir, 'rec', 'replay.json'),
+		);
+		await runPlaytest(shooting([]), [...plain, '--input', '3:9'], env);
+		expect(readdirSync(root).sort()).toEqual(['0001', '0002', '0003']);
 	});
 
 	it('refuses to replace a recorded run, before launching PICO-8', async () => {
@@ -426,5 +456,138 @@ describe('picopilot playtest run --record', () => {
 		expect(existsSync(join(dir, 'rec', 'replay.json'))).toBe(false);
 		const {stdout} = await runPlaytest(shooting([]));
 		expect(JSON.parse(stdout)).not.toHaveProperty('replay');
+	});
+});
+
+describe('picopilot playtest replay', () => {
+	const rec = () => join(dir, 'rec');
+
+	/** Records a run of a scaffold-style cart; returns the blocks it drove. */
+	async function recordRun(...extra: string[]): Promise<DriveOptions> {
+		writeFileSync(
+			cartPath,
+			'pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\n#include main.lua\n',
+		);
+		writeFileSync(join(dir, 'main.lua'), 'function _update() v1=1 end\n');
+		const seen: {options?: DriveOptions} = {};
+		await runPlaytest(
+			() => stubAdapter(drove('timeout'), seen),
+			['playtest', 'run', cartPath, '--record', rec(), ...extra, '--json'],
+		);
+		return seen.options!;
+	}
+
+	async function replay(...extra: string[]) {
+		const seen: {options?: DriveOptions} = {};
+		const {stdout, exitCode} = await runPlaytest(
+			() => stubAdapter(drove('sentinel'), seen),
+			['playtest', 'replay', rec(), ...extra, '--json'],
+		);
+		return {stdout, exitCode, driven: seen.options};
+	}
+
+	const text = (o: DriveOptions | undefined) =>
+		readFileSync(o!.cartPath, 'utf8');
+
+	it.each([
+		['the generic input', []],
+		[
+			'input, frames and a seed',
+			['--input', '3-9:right', '--frames', '20', '--seed', '7'],
+		],
+	])('drives the same cart and blocks as the run: %s', async (_n, extra) => {
+		const original = await recordRun(...extra);
+		const {stdout, exitCode, driven} = await replay();
+		expect(exitCode).toBe(0);
+		expect(driven!.blocks).toEqual(original.blocks);
+		expect(text(driven)).toBe(text(original));
+		expect(JSON.parse(stdout)).toMatchObject({
+			exitReason: 'sentinel',
+			cartMatches: true,
+			currentCart: 'same',
+			recorded: {exitReason: 'timeout'},
+		});
+	});
+
+	it('plays the recorded cart after the game changed, and says it changed', async () => {
+		await recordRun();
+		writeFileSync(join(dir, 'main.lua'), 'function _update() v2=1 end\n');
+		const {stdout, driven} = await replay();
+		expect(text(driven)).toContain('v1=1');
+		expect(JSON.parse(stdout)).toMatchObject({
+			cartMatches: true,
+			currentCart: 'changed',
+		});
+		rmSync(cartPath);
+		expect(JSON.parse((await replay()).stdout).currentCart).toBe('missing');
+	});
+
+	it('--cart plays the recorded input on another cart, and says so', async () => {
+		const original = await recordRun('--input', '5:x');
+		writeFileSync(join(dir, 'main.lua'), 'function _update() v2=1 end\n');
+		const {stdout, driven} = await replay('--cart', cartPath);
+		expect(text(driven)).toContain('v2=1');
+		expect(driven!.blocks).toEqual(original.blocks);
+		expect(JSON.parse(stdout)).toMatchObject({
+			cart: cartPath,
+			cartMatches: false,
+		});
+	});
+
+	it('leaves the recording untouched', async () => {
+		await recordRun();
+		const snap = () =>
+			readdirSync(rec(), {recursive: true, withFileTypes: true})
+				.filter((e) => e.isFile())
+				.map((e) => {
+					const p = join(e.parentPath, e.name);
+					return [p, readFileSync(p, 'utf8')];
+				})
+				.sort();
+		const before = snap();
+		const {driven} = await replay();
+		expect(driven!.shotDir.startsWith(tmpdir())).toBe(true);
+		expect(driven!.shotDir.startsWith(rec())).toBe(false);
+		expect(snap()).toEqual(before);
+	});
+
+	it.each([
+		[
+			'an edited recorded cart',
+			() => writeFileSync(join(rec(), 'replay.p8'), CART_TEXT),
+			'playtest-replay-cart-changed',
+		],
+		[
+			'a lost recorded cart',
+			() => rmSync(join(rec(), 'replay.p8')),
+			'cart-not-found',
+		],
+		[
+			'a damaged replay.json',
+			() => writeFileSync(join(rec(), 'replay.json'), '{}'),
+			'playtest-replay-invalid',
+		],
+		[
+			'no replay.json',
+			() => rmSync(join(rec(), 'replay.json')),
+			'playtest-replay-not-found',
+		],
+	])('refuses %s without launching PICO-8', async (_name, damage, code) => {
+		await recordRun();
+		damage();
+		const {stdout, exitCode, driven} = await replay();
+		expect(exitCode).not.toBe(0);
+		expect(stdout).toContain(code);
+		expect(driven).toBeUndefined();
+	});
+
+	it('returns pico8-not-found without PICO-8', async () => {
+		await recordRun();
+		const {stdout, exitCode} = await runPlaytest(
+			() => stubAdapter(pico8NotFound()),
+			['playtest', 'replay', rec(), '--json'],
+		);
+		expect(exitCode).not.toBe(0);
+		expect(stdout).toContain('set PICO8_PATH or install PICO-8');
 	});
 });

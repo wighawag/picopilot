@@ -115,6 +115,9 @@ run_turn() { # $1 = message; runs one bounded pi turn in the workdir
   local msg="$1" sfile
   sfile="$(find_session)"
   ( cd "$WORKDIR"
+    # Keep every `playtest run` the agent makes, each in its own numbered dir
+    # (ADR-0021): `picopilot playtest replay <dir>` shows exactly what it played.
+    export PICOPILOT_PLAYTEST_RECORD_DIR="$ART/plays"
     if [ -z "$sfile" ]; then
       timeout "$TURN_CAP_SECS" pi -p --skill "$SKILLS_DIR" "${MODEL_ARGS[@]}" "$msg"
     else
@@ -206,7 +209,7 @@ LUA
   # drive logic now lives in ONE tested place (engine/pico8 drive-transform,
   # ADR-0011); the bespoke drive-capture.sh is superseded.
   echo ">>> live-gameplay capture (picopilot playtest run, ADR-0011)..."
-  # --record keeps this run as replay/replay.json (ADR-0021); seeded so a cart that
+  # --record keeps this run in replay/ (ADR-0021); seeded so a cart that
   # uses rnd() plays the same way again. An existing replay is refused, so clear it.
   rm -rf "$ART/replay"
   ( cd "$WORKDIR" && node "$PICOPILOT_BIN" playtest run main.p8 --seed 1 --record "$ART/replay" --shot-dir "$ART/shots-play" --format json ) > "$ART/drive.json" 2>&1 || true

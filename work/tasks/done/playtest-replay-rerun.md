@@ -12,14 +12,14 @@ covers: [3, 5, 6, 7]
 
 ## Acceptance criteria
 
-- [ ] A replay sends the cart exactly the command blocks the recorded run did (asserted with the stub adapter).
-- [ ] The cart path resolves relative to the artifact; `--cart <path>` overrides it for a moved cart. A missing cart is `cart-not-found`.
-- [ ] A cart whose hash differs is refused before launch with a structured `playtest-replay-cart-changed` that names both hashes. `--allow-changed` replays it anyway (useful to check that a fix changes the outcome) and the envelope says the cart changed.
-- [ ] An invalid or other-version artifact surfaces the reader's structured code; PICO-8 absent is `pico8-not-found` with a nonzero exit.
-- [ ] The envelope is the `playtest run` one, plus the recorded exit reason and shot count, so a different outcome shows without opening the artifact.
-- [ ] Screenshots go to an isolated temp dir by default, never over the recorded ones; `~/Desktop`, the cart and the artifact are asserted untouched.
-- [ ] Tests cover the above without PICO-8; a live record-then-replay with identical screenshots is checked by hand.
-- [ ] The `picopilot-debug` skill documents it, including when a replay may diverge.
+- [x] A replay sends the cart exactly the command blocks the recorded run did (asserted with the stub adapter).
+- [x] The recorded copy of the cart is played; `--cart <path>` plays another. A missing cart is `cart-not-found`.
+- [x] The envelope says whether the original cart changed since. A recorded copy whose hash differs is refused before launch with `playtest-replay-cart-changed`; an explicit `--cart` that differs is played and reported (`cartMatches: false`).
+- [x] An invalid or other-version artifact surfaces the reader's structured code; PICO-8 absent is `pico8-not-found` with a nonzero exit.
+- [x] The envelope is the `playtest run` one, plus the recorded exit reason and screenshots, so a different outcome shows without opening the artifact.
+- [x] Screenshots go to an isolated temp dir by default, never over the recorded ones; `~/Desktop`, the cart and the artifact are asserted untouched.
+- [x] Tests cover the above without PICO-8; a live record-then-replay with identical screenshots is checked by hand.
+- [x] The `picopilot-debug` skill documents it, including when a replay may diverge.
 
 ## Blocked by
 
@@ -34,3 +34,7 @@ covers: [3, 5, 6, 7]
 > PICO-8 footgun: never run `pico8 --help` or a bare `pico8` (they hang); only `-x`, with a timeout.
 >
 > Done = the acceptance criteria hold and the repo gate (`pnpm format:check && pnpm build && pnpm test`) is green. Add a changeset. Record any choice this task leaves open in a `## Decisions` block.
+
+## Decisions
+
+Changed from the task as first written: a recording now carries the played cart, so a changed game is reported instead of refused, and `--allow-changed` is not needed (`--cart` states that choice). The why is in ADR-0021.

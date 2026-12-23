@@ -22,4 +22,4 @@ covers: [1, 2, 4, 8, 9]
 
 ## Decisions
 
-See ADR-0021. Known limit: the harness records ITS OWN capture run. The plays the jam agent makes while building are recorded only if the agent passes `--record` itself, so US 2 is met for the capture, not for every agent play.
+See ADR-0021. Extended while building `playtest-replay-rerun`: the recording also keeps the played cart and its own screenshots, and `PICOPILOT_PLAYTEST_RECORD_DIR` records every run a jam agent makes.

@@ -22,6 +22,12 @@ import {
 /** The file name of the artifact inside a `--record` dir. */
 export const REPLAY_FILE = 'replay.json';
 
+/**
+ * The played cart, kept beside the artifact with its `#include`s inlined, so a
+ * recording still plays after the game has moved on.
+ */
+export const REPLAY_CART_FILE = 'replay.p8';
+
 /** Tells a replay artifact from any other JSON file. */
 export const REPLAY_FORMAT = 'picopilot-replay';
 
@@ -41,7 +47,7 @@ export interface Replay {
 	/** The picopilot version that recorded it. */
 	readonly tool: string;
 	readonly cart: {
-		/** The cart's path, relative to the artifact's dir, with `/` separators. */
+		/** Where the cart came from, relative to the artifact's dir, with `/` separators. */
 		readonly path: string;
 		/** {@link cartContentHash} of the cart that was played. */
 		readonly sha256: string;
@@ -118,6 +124,24 @@ export function cartContentHash(
 		hash.update(`__${name}__\n${text}\n`);
 	}
 	return hash.digest('hex');
+}
+
+/**
+ * The self-contained copy of a cart: every `#include` inlined, the rest verbatim.
+ * It has the same {@link cartContentHash} as the cart it was made from.
+ *
+ * @throws {CartParseError} the text is not a cart.
+ */
+export function selfContainedCart(
+	cartText: string,
+	readInclude?: (includePath: string) => string | undefined,
+): string {
+	const cart = Cart.parse(cartText);
+	const lua = cart.getSection('lua');
+	if (lua !== undefined) {
+		cart.setSection('lua', resolveIncludes(lua, readInclude));
+	}
+	return cart.serialize();
 }
 
 /** Serialises a replay to the text of its `replay.json`. */
