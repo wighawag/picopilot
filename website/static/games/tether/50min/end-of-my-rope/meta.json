@@ -1,0 +1,10 @@
+{
+	"slug": "end-of-my-rope",
+	"title": "END OF MY ROPE",
+	"blurb": "You are a goat tied to a stake. The rope limits how far you can go, and it is also your only weapon: pull it tight to trip dogs and topple scarecrows.",
+	"author": "picopilot game-jam",
+	"theme": "tether",
+	"runtime": "50 min",
+	"shape": "standalone",
+	"hasLabel": true
+}
