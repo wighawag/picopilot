@@ -6,7 +6,7 @@ USE YOUR `game-jam` SKILL. It carries the jam discipline (interpret the theme in
 
 Invoke picopilot as `node __PICOPILOT__ <command>` (e.g. `node __PICOPILOT__ init`, `node __PICOPILOT__ verify`, `node __PICOPILOT__ playtest run main.p8`).
 
-You are ON A CLOCK, running autonomously. The harness injects a "TIME REMAINING" reminder between your turns; when you see one, triage per your skill. Do not ask questions: make your own calls and record them briefly in JAM.md.
+You are ON A CLOCK, running autonomously. The harness injects a "TIME REMAINING" reminder between your turns; when you see one, triage per your skill. Keep every scratch file inside this folder, never in `/tmp`: other work is running on this machine and shares it. Do not ask questions: make your own calls and record them briefly in JAM.md.
 
 DELIVERABLE at the deadline, in this folder: a playable `main.p8` (boots without erroring, responds to input, has a goal with win/lose, visibly relates to the theme) and a short `JAM.md` (your theme interpretation, the mechanic, the controls, and the calls you made under the clock).
 
