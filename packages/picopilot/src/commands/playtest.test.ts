@@ -459,6 +459,19 @@ describe('picopilot playtest run --record', () => {
 	});
 });
 
+describe('picopilot playtest start --record', () => {
+	it('refuses a dir that already holds a recording, before starting', async () => {
+		mkdirSync(join(dir, 'rec'));
+		writeFileSync(join(dir, 'rec', 'replay.p8'), 'kept');
+		const {stdout, exitCode} = await runPlaytest(
+			() => stubAdapter(drove('sentinel')),
+			['playtest', 'start', cartPath, '--record', join(dir, 'rec'), '--json'],
+		);
+		expect(exitCode).not.toBe(0);
+		expect(stdout).toContain('playtest-replay-exists');
+	});
+});
+
 describe('picopilot playtest replay', () => {
 	const rec = () => join(dir, 'rec');
 

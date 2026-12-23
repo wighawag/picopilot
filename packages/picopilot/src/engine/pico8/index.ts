@@ -20,6 +20,7 @@ export * from './harness.js';
 export * from './replay.js';
 export * from './sentinel.js';
 export * from './session.js';
+export * from './session-recorder.js';
 export * from './session-daemon.js';
 export * from './session-daemon-main.js';
 export * from './shell.js';

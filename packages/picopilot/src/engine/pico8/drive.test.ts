@@ -454,3 +454,14 @@ describe('defaultShotFrames', () => {
 		}
 	});
 });
+
+describe('the game clock in a driven cart', () => {
+	it('counts played frames at the rate of the cart', () => {
+		const lua = (update: string) =>
+			buildDriveHarness(
+				`pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\nfunction ${update}() end\n`,
+			).cartText;
+		expect(lua('_update')).toContain('__drv_tk/30+1/30');
+		expect(lua('_update60')).toContain('__drv_tk/60+1/30');
+	});
+});

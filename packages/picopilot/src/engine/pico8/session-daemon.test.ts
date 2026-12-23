@@ -1,5 +1,6 @@
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -9,6 +10,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {ACK, OPCODE} from './drive.js';
+import {parseReplay} from './replay.js';
 import {runDaemon, PICO8_NOT_FOUND_MARKER} from './session-daemon-main.js';
 import {SessionClient, serveSession, sessionExists} from './session-daemon.js';
 import type {Pico8Process, SpawnRunner} from './shell.js';
@@ -119,6 +121,39 @@ describe('session daemon: verb round-trip over the socket (fake process)', () =>
 		expect(second.ok && second.value.screenshot).toBe(
 			join(paths.shotDir, 'play1.png'),
 		);
+	});
+
+	it('records the session, and answers with the recording', async () => {
+		const proc = new FakeDriven();
+		const dir = join(base, 'rec');
+		mkdirSync(dir);
+		daemons.push(
+			serveSession({
+				id: 'run1',
+				paths,
+				process: proc,
+				shotBasename: 'play',
+				recording: {
+					dir,
+					tool: '1.0.0',
+					cart: {path: '../main.p8', sha256: 'a'.repeat(64)},
+					seed: null,
+				},
+			}),
+		);
+		await waitSocket();
+		const client = new SessionClient(paths.socket);
+		const first = await client.send({verb: 'input', held: 2});
+		expect(first.ok && first.value.replay).toBeUndefined();
+		const res = await client.send({verb: 'step', frames: 300});
+		const path = join(dir, 'replay.json');
+		expect(res.ok && res.value.replay).toBe(path);
+		await client.send({verb: 'stop'});
+		// Verbs on a dead or stopped session add nothing.
+		expect(parseReplay(readFileSync(path, 'utf8'))).toMatchObject({
+			input: '0-299:right',
+			frames: 300,
+		});
 	});
 
 	it('step advances frames and returns the structured result', async () => {

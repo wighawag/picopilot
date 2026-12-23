@@ -23,6 +23,7 @@ import {
 	type ShotResult,
 	type StepResult,
 } from './session.js';
+import {SessionRecorder, type SessionRecording} from './session-recorder.js';
 import type {Pico8Process} from './shell.js';
 import {
 	DEFAULT_IDLE_TIMEOUT_MS,
@@ -124,6 +125,8 @@ export interface ServeSessionOptions {
 	readonly idleTimeoutMs?: number;
 	/** Per-command ACK deadline forwarded to {@link DriveSession}. */
 	readonly ackTimeoutMs?: number;
+	/** Set to record the session as a replay artifact (ADR-0021). */
+	readonly recording?: SessionRecording;
 	/** Called when the daemon has fully torn down (for the process to exit). */
 	readonly onExit?: () => void;
 }
@@ -143,6 +146,10 @@ export function serveSession(options: ServeSessionOptions): {
 		shotBasename: options.shotBasename,
 		ackTimeoutMs: options.ackTimeoutMs,
 	});
+	const recorder =
+		options.recording !== undefined
+			? new SessionRecorder(options.recording)
+			: undefined;
 	const idleMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
 
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -179,13 +186,23 @@ export function serveSession(options: ServeSessionOptions): {
 		idleTimer.unref?.();
 	};
 
+	const ok = (partial: Omit<SessionResponseValue, 'id'>): SessionResponse => ({
+		ok: true,
+		value: {
+			id: options.id,
+			...partial,
+			...(recorder?.started ? {replay: recorder.path} : {}),
+		},
+	});
+
 	const handle = async (req: SessionRequest): Promise<SessionResponse> => {
 		armIdle();
 		try {
 			switch (req.verb) {
 				case 'input': {
 					const r: StepResult = await session.input(req.held);
-					return ok(options.id, {frame: r.frame, ack: r.ack, alive: true});
+					recorder?.input(req.held);
+					return ok({frame: r.frame, ack: r.ack, alive: true});
 				}
 				case 'step': {
 					// A frames span may exceed one byte; the daemon issues it as repeated
@@ -195,10 +212,11 @@ export function serveSession(options: ServeSessionOptions): {
 					let remaining = Math.max(0, Math.floor(req.frames));
 					while (remaining > 0) {
 						const chunk = Math.min(remaining, 0xff);
+						if (!session.isDead) recorder?.step(chunk);
 						last = await session.step(chunk);
 						remaining -= chunk;
 					}
-					return ok(options.id, {
+					return ok({
 						frame: last.frame,
 						ack: last.ack,
 						alive: true,
@@ -210,7 +228,8 @@ export function serveSession(options: ServeSessionOptions): {
 						options.paths.shotDir,
 						r.shotName,
 					);
-					return ok(options.id, {
+					recorder?.shot(r.shotName, screenshot);
+					return ok({
 						frame: r.frame,
 						ack: r.ack,
 						shotName: r.shotName,
@@ -219,7 +238,7 @@ export function serveSession(options: ServeSessionOptions): {
 					});
 				}
 				case 'status': {
-					return ok(options.id, {
+					return ok({
 						frame: session.frame,
 						alive: !session.isDead,
 					});
@@ -227,11 +246,16 @@ export function serveSession(options: ServeSessionOptions): {
 				case 'stop': {
 					// The connection handler tears the daemon down AFTER this response has
 					// flushed to the client (so `stop` returns cleanly, no close-race).
-					return ok(options.id, {frame: session.frame, alive: false});
+					return ok({frame: session.frame, alive: false});
 				}
 			}
 		} catch (e) {
 			if (e instanceof SessionError) {
+				if (e.code === 'playtest-session-ack-timeout') {
+					recorder?.failed('timeout');
+				} else if (e.code === 'playtest-session-process-dead') {
+					recorder?.failed('exit');
+				}
 				return {ok: false, code: e.code, message: e.message};
 			}
 			return {
@@ -278,14 +302,6 @@ export function serveSession(options: ServeSessionOptions): {
 	});
 
 	return {close: teardown};
-}
-
-/** Builds an ok {@link SessionResponse} from a partial value + the id. */
-function ok(
-	id: string,
-	partial: Omit<SessionResponseValue, 'id'>,
-): SessionResponse {
-	return {ok: true, value: {id, ...partial}};
 }
 
 /** How long `shot` waits for PICO-8 to write the PNG after acking the SHOT. */

@@ -115,7 +115,7 @@ run_turn() { # $1 = message; runs one bounded pi turn in the workdir
   local msg="$1" sfile
   sfile="$(find_session)"
   ( cd "$WORKDIR"
-    # Keep every `playtest run` the agent makes, each in its own numbered dir
+    # Keep every `playtest run` and live session the agent makes, each in its own numbered dir
     # (ADR-0021): `picopilot playtest replay <dir>` shows exactly what it played.
     export PICOPILOT_PLAYTEST_RECORD_DIR="$ART/plays"
     if [ -z "$sfile" ]; then

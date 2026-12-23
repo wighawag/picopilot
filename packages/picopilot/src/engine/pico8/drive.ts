@@ -297,6 +297,26 @@ export function pressesToHeld(
 }
 
 /**
+ * The inverse of {@link pressesToHeld}: the presses that produce a per-frame
+ * HELD-buttons sequence. A button held over consecutive frames is one press.
+ */
+export function heldToPresses(held: readonly number[]): ScriptedPress[] {
+	const presses: ScriptedPress[] = [];
+	for (let bit = BUTTON_BIT_MIN; bit <= BUTTON_BIT_MAX; bit++) {
+		let from = -1;
+		for (let f = 0; f <= held.length; f++) {
+			const down = ((held[f] ?? 0) & (1 << bit)) !== 0;
+			if (down && from < 0) from = f;
+			if (!down && from >= 0) {
+				presses.push({from, to: f - 1, bit});
+				from = -1;
+			}
+		}
+	}
+	return presses.sort((a, b) => a.from - b.from || a.bit - b.bit);
+}
+
+/**
  * Resolves a single BUTTON token to its bit. Accepts a NAME (`left right up down
  * o x`, plus aliases `l r u d`, case-insensitive) OR a bare bit digit `0..5`, so
  * BOTH `playtest` input surfaces share one button vocabulary (the `--input`
@@ -427,7 +447,12 @@ export interface DriveSpec {
 	readonly presses?: readonly ScriptedPress[];
 	/** Total frames to advance the driven cart (defaults to {@link DEFAULT_DRIVE_FRAMES}). */
 	readonly frames?: number;
-	/** The frames to screenshot at (defaults to {@link defaultShotFrames}). */
+	/**
+	 * The frames to screenshot at (defaults to {@link defaultShotFrames}). -1 is
+	 * before the first frame, and a repeated frame is shot again: a SHOT runs the
+	 * cart's `_draw`, which may itself use `rnd()`, so none can be dropped when a
+	 * recorded session is replayed.
+	 */
 	readonly shotFrames?: readonly number[];
 	/**
 	 * The opt-in determinism seed (US #4, ADR-0011): iff given, the transform
@@ -520,11 +545,17 @@ export const SHOT_BASENAME = 'play' as const;
 export function buildDriveScript(spec: DriveSpec): DriveCommand[] {
 	const presses = spec.presses ?? GENERIC_INPUT;
 	const frames = spec.frames ?? DEFAULT_DRIVE_FRAMES;
-	const shotFrames = new Set(spec.shotFrames ?? defaultShotFrames(frames));
+	const shotFrames = spec.shotFrames ?? defaultShotFrames(frames);
+	const shotsAt = new Map<number, number>();
+	for (const f of shotFrames) shotsAt.set(f, (shotsAt.get(f) ?? 0) + 1);
+	const shoot = (f: number) => {
+		for (let i = 0; i < (shotsAt.get(f) ?? 0); i++) script.push({op: 'shot'});
+	};
 	const held = pressesToHeld(presses, frames);
 
 	const script: DriveCommand[] = [];
 	let prevHeld = -1;
+	shoot(-1);
 	for (let f = 0; f < frames; f++) {
 		const h = held[f] ?? 0;
 		// Only re-send INPUT when the held level CHANGES (the cart holds the last
@@ -534,7 +565,7 @@ export function buildDriveScript(spec: DriveSpec): DriveCommand[] {
 			prevHeld = h;
 		}
 		script.push({op: 'step', frames: 1});
-		if (shotFrames.has(f)) script.push({op: 'shot'});
+		shoot(f);
 	}
 	script.push({op: 'quit'});
 	return script;
@@ -608,6 +639,12 @@ function driveShim(
 		`__drv_bs=${BLOCK_SIZE}`,
 		`function btn(i,p) if i==nil then return __drv_held end return (__drv_held & (1<<i))!=0 end`,
 		'function btnp(i,p) return (__drv_held & (1<<i))!=0 and (__drv_prev & (1<<i))==0 end',
+		// PICO-8's own clock also counts the frames an INPUT or SHOT takes, so the
+		// same play would read a different time() depending on how it was driven.
+		// Count only the frames the game played (PICO-8 starts at 1/30).
+		'__drv_sec=0 __drv_tk=0',
+		`function time() return __drv_sec+__drv_tk/${callbacks.update60 ? 60 : 30}+1/30 end`,
+		't=time',
 		'-- Read exactly one fixed-size block per frame from stdin; buffer partials.',
 		'function __drv_read_block()',
 		' local n=serial(0x804,0x4300,__drv_bs)',
@@ -641,6 +678,7 @@ function driveShim(
 		' __drv_poll()',
 		' if __drv_budget>0 then',
 		'  __drv_budget-=1',
+		`  __drv_tk+=1 if __drv_tk==${callbacks.update60 ? 60 : 30} then __drv_tk=0 __drv_sec+=1 end`,
 		'  if __drv_tick then __drv_tick() end',
 		'  __drv_prev=__drv_held',
 		// A STEP completes (its ACK) the frame its budget reaches 0: the requested N

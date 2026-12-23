@@ -44,6 +44,7 @@ import {
 	selfContainedCart,
 	serializeReplay,
 	SessionClient,
+	type SessionRecording,
 	SessionRegistry,
 	sessionExists,
 	SHOT_BASENAME,
@@ -362,7 +363,7 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 }
 
 /**
- * When set, every `playtest run` without its own `--record` is recorded into a
+ * When set, every `playtest run` and `playtest start` without its own `--record` is recorded into a
  * fresh numbered dir under it. For a harness that wants every run an agent makes
  * (the game-jam bench) without relying on the agent to ask.
  */
@@ -377,7 +378,7 @@ const PLAYTEST_RUN_ENV = PLAYTEST_ENV.extend({
 		.string()
 		.optional()
 		.describe(
-			'Record every `playtest run` that has no --record of its own into a numbered dir (0001, 0002, ...) under this one.',
+			'Record every `playtest run` and `playtest start` that has no --record of its own into a numbered dir (0001, 0002, ...) under this one.',
 		),
 });
 
@@ -516,6 +517,20 @@ function timeoutCta(exitReason: DriveOutcome['exitReason']) {
 	};
 }
 
+/** The refusal to record into a dir that already holds a recording, if it does. */
+function existingRecording(dir: string | undefined): CommandError | undefined {
+	if (dir === undefined) return undefined;
+	const path = [REPLAY_FILE, REPLAY_CART_FILE]
+		.map((name) => join(dir, name))
+		.find((p) => existsSync(p));
+	if (path === undefined) return undefined;
+	return {
+		code: 'playtest-replay-exists',
+		message: `${path} already exists (a recorded run is never overwritten); record into another dir, or delete that one first`,
+		exitCode: 1,
+	};
+}
+
 /** Creates the next free numbered dir under `root` (safe with parallel runs). */
 function nextRecordDir(root: string): string {
 	mkdirSync(root, {recursive: true});
@@ -568,17 +583,8 @@ async function runOneShot<R>(
 
 	let recordDir =
 		options.record !== undefined ? resolvePath(options.record) : undefined;
-	if (recordDir !== undefined) {
-		for (const name of [REPLAY_FILE, REPLAY_CART_FILE]) {
-			const path = join(recordDir, name);
-			if (!existsSync(path)) continue;
-			return error({
-				code: 'playtest-replay-exists',
-				message: `${path} already exists (a recorded run is never overwritten); record into another dir, or delete that one first`,
-				exitCode: 1,
-			});
-		}
-	}
+	const taken = existingRecording(recordDir);
+	if (taken !== undefined) return error(taken);
 	const recordRoot = env[RECORD_DIR_ENV];
 
 	// Resolve the defaults HERE, so a recording holds the run that was played.
@@ -846,6 +852,12 @@ const SESSION_OUTPUT = z.object({
 		.string()
 		.optional()
 		.describe('The dir the session writes screenshots into (never ~/Desktop).'),
+	replay: z
+		.string()
+		.optional()
+		.describe(
+			'For a recorded session: its replay.json, kept up to date after every verb.',
+		),
 });
 
 /** Registers `start`/`step`/`input`/`shot`/`stop`/`status` on the group. */
@@ -890,8 +902,14 @@ function registerSessionVerbs(playtest: Cli.Cli): void {
 				.describe(
 					'Per-command deadline to wait for the cart ACK before failing.',
 				),
+			record: z
+				.string()
+				.optional()
+				.describe(
+					'Keep this session in <dir>, like `playtest run --record`: every input, step and shot. `playtest replay <dir>` plays it again in one go.',
+				),
 		}),
-		env: PLAYTEST_ENV,
+		env: PLAYTEST_RUN_ENV,
 		output: SESSION_OUTPUT,
 		examples: [
 			{description: 'Start a session on main.p8'},
@@ -933,16 +951,22 @@ function registerSessionVerbs(playtest: Cli.Cli): void {
 					exitCode: 1,
 				});
 			}
+			let recordDir =
+				options.record !== undefined ? resolvePath(options.record) : undefined;
+			const taken = existingRecording(recordDir);
+			if (taken !== undefined) return error(taken);
 			const paths = registry.create(id);
+			const cartText = readFileSync(cartPath, 'utf8');
+			const readInclude = memoize(makeReadInclude(cartPath));
 
 			// Build the throwaway driven cart from a COPY (the shim + optional srand).
 			// The blocks are ignored: a live session drives commands per-verb.
 			let harness;
 			try {
-				harness = buildDriveHarness(readFileSync(cartPath, 'utf8'), {
+				harness = buildDriveHarness(cartText, {
 					seed: options.seed,
 					shotBasename: SHOT_BASENAME,
-					readInclude: makeReadInclude(cartPath),
+					readInclude,
 				});
 			} catch (e) {
 				if (e instanceof DriveError) {
@@ -954,6 +978,28 @@ function registerSessionVerbs(playtest: Cli.Cli): void {
 			const drivenCart = join(paths.dir, 'driven.p8');
 			writeFileSync(drivenCart, harness.cartText);
 
+			const recordRoot = env[RECORD_DIR_ENV];
+			if (recordDir === undefined && recordRoot) {
+				recordDir = nextRecordDir(resolvePath(recordRoot));
+			}
+			let recording: SessionRecording | undefined;
+			if (recordDir !== undefined) {
+				mkdirSync(recordDir, {recursive: true});
+				writeFileSync(
+					join(recordDir, REPLAY_CART_FILE),
+					selfContainedCart(cartText, readInclude),
+				);
+				recording = {
+					dir: recordDir,
+					tool: VERSION,
+					cart: {
+						path: portablePath(recordDir, cartPath),
+						sha256: cartContentHash(cartText, readInclude),
+					},
+					seed: options.seed ?? null,
+				};
+			}
+
 			// Spawn the detached daemon, then wait for it to become READY (socket) or
 			// report PICO-8 ABSENT (marker), or time out.
 			spawnSessionDaemon({
@@ -963,6 +1009,7 @@ function registerSessionVerbs(playtest: Cli.Cli): void {
 				shotBasename: SHOT_BASENAME,
 				idleTimeoutMs: options.idleTimeoutMs,
 				ackTimeoutMs: options.ackTimeoutMs,
+				recording,
 			});
 
 			const readiness = await waitForReady(paths, START_READY_TIMEOUT_MS);

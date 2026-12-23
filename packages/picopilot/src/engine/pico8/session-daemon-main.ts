@@ -20,6 +20,7 @@ import {join} from 'node:path';
 import {pico8NotFound} from './adapter.js';
 import {serveSession} from './session-daemon.js';
 import {spawnRunner, pico8Candidates, withPico8Home} from './shell.js';
+import type {SessionRecording} from './session-recorder.js';
 import type {SessionPaths} from './supervisor.js';
 
 /** The marker file the daemon writes into the session dir when PICO-8 is absent. */
@@ -37,6 +38,8 @@ export interface DaemonConfig {
 	readonly idleTimeoutMs: number;
 	/** Per-command ACK deadline in ms. */
 	readonly ackTimeoutMs: number;
+	/** Set when the session is recorded. */
+	readonly recording?: SessionRecording;
 }
 
 /**
@@ -79,6 +82,7 @@ export function runDaemon(
 		shotBasename: config.shotBasename,
 		idleTimeoutMs: config.idleTimeoutMs,
 		ackTimeoutMs: config.ackTimeoutMs,
+		recording: config.recording,
 		onExit: () => process.exit(0),
 	});
 }

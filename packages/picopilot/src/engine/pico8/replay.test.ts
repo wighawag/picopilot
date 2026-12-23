@@ -64,8 +64,12 @@ describe('replay artifact', () => {
 		expect(parseReplay(serializeReplay(unseeded))).toEqual(unseeded);
 	});
 
+	it('still reads version 1', () => {
+		expect(parseReplay(edited({version: 1}))).toEqual(REPLAY);
+	});
+
 	it('refuses another version, naming the picopilot that wrote it', () => {
-		const text = edited({version: 2, tool: '9.9.9'});
+		const text = edited({version: 3, tool: '9.9.9'});
 		expect(codeOf(() => parseReplay(text))).toBe(
 			'playtest-replay-version-unsupported',
 		);
@@ -77,7 +81,7 @@ describe('replay artifact', () => {
 		['another JSON file', '{"steps": 3}'],
 		['a bad timeline', edited({input: '3:9'})],
 		['no frames', edited({frames: 0})],
-		['a negative shot frame', edited({shotFrames: [-1]})],
+		['a negative shot frame', edited({shotFrames: [-2]})],
 		['a missing seed', edited({seed: undefined})],
 		['a bad cart hash', edited({cart: {path: 'a.p8', sha256: 'x'}})],
 		['a bad result', edited({result: {exitReason: 'won', shots: []}})],

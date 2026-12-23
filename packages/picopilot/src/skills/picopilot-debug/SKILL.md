@@ -180,6 +180,9 @@ Lifecycle notes (each verified/handled, not a hope):
   (`playtest-session-process-dead`), never a hang; a command with no ACK by the
   deadline is `playtest-session-ack-timeout`. `start` with PICO-8 absent is
   `pico8-not-found`, same as `run`.
+- `start --record <dir>` keeps the whole session as a recording, saved after every
+  verb, so it survives a crash or an idle reap. `playtest replay <dir>` then plays
+  it again in one go: the way to turn "I got stuck here" into a repeatable case.
 - Screenshots + the throwaway driven cart live under a controlled temp session
   dir, never `~/Desktop` or your carts root.
 

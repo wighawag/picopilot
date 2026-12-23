@@ -76,6 +76,8 @@ export interface SessionResponseValue {
 	readonly screenshot?: string;
 	/** For `shot`: the basename the cart named the capture. */
 	readonly shotName?: string;
+	/** For a recorded session: the path of its `replay.json`, once it exists. */
+	readonly replay?: string;
 	/** Whether the session is still alive after this verb. */
 	readonly alive: boolean;
 }

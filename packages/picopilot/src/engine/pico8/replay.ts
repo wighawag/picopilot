@@ -31,12 +31,19 @@ export const REPLAY_CART_FILE = 'replay.p8';
 /** Tells a replay artifact from any other JSON file. */
 export const REPLAY_FORMAT = 'picopilot-replay';
 
-/** The artifact version this picopilot writes, and the only one it reads. */
-export const REPLAY_VERSION = 1;
+/** The artifact version this picopilot writes. */
+export const REPLAY_VERSION = 2;
+
+/**
+ * The versions this picopilot reads. Version 2 has the shape of version 1; it
+ * allows shot frame -1 (before the first frame) and repeated shot frames, which
+ * a live session can produce.
+ */
+const READABLE_VERSIONS: readonly unknown[] = [1, REPLAY_VERSION];
 
 /** One screenshot the recorded run took. */
 export interface ReplayShot {
-	/** The 0-based driven frame it shows. */
+	/** The 0-based driven frame it shows (-1: before the first one). */
 	readonly frame: number;
 	/** Its path, relative to the artifact's dir, with `/` separators. */
 	readonly file: string;
@@ -182,10 +189,10 @@ export function parseReplay(text: string): Replay {
 	if (!isRecord(raw) || raw.format !== REPLAY_FORMAT) {
 		throw invalid(`"format" is not "${REPLAY_FORMAT}"`);
 	}
-	if (raw.version !== REPLAY_VERSION) {
+	if (!READABLE_VERSIONS.includes(raw.version)) {
 		throw new ReplayError(
 			'playtest-replay-version-unsupported',
-			`this replay is version ${JSON.stringify(raw.version)} (recorded by picopilot ${String(raw.tool)}); this picopilot reads version ${REPLAY_VERSION}`,
+			`this replay is version ${JSON.stringify(raw.version)} (recorded by picopilot ${String(raw.tool)}); this picopilot reads versions ${READABLE_VERSIONS.join(' and ')}`,
 		);
 	}
 
@@ -209,7 +216,7 @@ export function parseReplay(text: string): Replay {
 	if (!isFrame(frames) || frames === 0) {
 		throw invalid('"frames" is not a positive integer');
 	}
-	if (!Array.isArray(shotFrames) || !shotFrames.every(isFrame)) {
+	if (!Array.isArray(shotFrames) || !shotFrames.every(isShotFrame)) {
 		throw invalid('"shotFrames" is not a list of frame numbers');
 	}
 	if (seed !== null && !Number.isSafeInteger(seed)) {
@@ -253,10 +260,14 @@ function isFrame(v: unknown): v is number {
 	return Number.isSafeInteger(v) && (v as number) >= 0;
 }
 
+function isShotFrame(v: unknown): v is number {
+	return v === -1 || isFrame(v);
+}
+
 function isExitReason(v: unknown): v is Replay['result']['exitReason'] {
 	return v === 'sentinel' || v === 'timeout' || v === 'exit';
 }
 
 function isShot(v: unknown): v is ReplayShot {
-	return isRecord(v) && isFrame(v.frame) && typeof v.file === 'string';
+	return isRecord(v) && isShotFrame(v.frame) && typeof v.file === 'string';
 }
