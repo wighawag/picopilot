@@ -4,10 +4,12 @@ import {
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
+	mkdirSync,
+	utimesSync,
 	writeFileSync,
 } from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {Cli} from 'incur';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import type {
@@ -15,7 +17,11 @@ import type {
 	Pico8Adapter,
 	Pico8DriveResult,
 } from '../engine/pico8/index.js';
-import {BlockDecoder, pico8NotFound} from '../engine/pico8/index.js';
+import {
+	BlockDecoder,
+	parseReplay,
+	pico8NotFound,
+} from '../engine/pico8/index.js';
 import {type Pico8AdapterFactory, registerPlaytest} from './playtest.js';
 
 /**
@@ -316,5 +322,109 @@ describe('picopilot playtest session verbs: structured boundaries (no daemon)', 
 		);
 		expect(exitCode).not.toBe(0);
 		expect(stdout).toContain('playtest-session-id-invalid');
+	});
+});
+
+describe('picopilot playtest run --record', () => {
+	/** A stub that writes `shots` into the shot dir, as PICO-8 would. */
+	function shooting(
+		shots: string[],
+		exitReason: 'sentinel' | 'timeout' = 'sentinel',
+	): Pico8AdapterFactory {
+		return () => ({
+			...stubAdapter(drove(exitReason)),
+			async drive(options) {
+				for (const s of shots) writeFileSync(join(options.shotDir, s), 'png');
+				return drove(exitReason);
+			},
+		});
+	}
+
+	const record = (...extra: string[]) => [
+		'playtest',
+		'run',
+		cartPath,
+		'--record',
+		join(dir, 'rec'),
+		...extra,
+		'--json',
+	];
+
+	it('writes the run it played, with the shots kept beside it', async () => {
+		const {stdout, exitCode} = await runPlaytest(
+			shooting(['play0.png', 'play1.png', 'play2.png']),
+			record('--input', '3:4, 5-9:1', '--seed', '7'),
+		);
+		expect(exitCode).toBe(0);
+		const path = join(dir, 'rec', 'replay.json');
+		expect(JSON.parse(stdout).replay).toBe(path);
+		const replay = parseReplay(readFileSync(path, 'utf8'));
+		expect(replay).toMatchObject({
+			input: '3:o, 5-9:right',
+			frames: 40,
+			shotFrames: [12, 22, 34],
+			seed: 7,
+			result: {
+				exitReason: 'sentinel',
+				shots: [
+					{frame: 12, file: 'shots/play0.png'},
+					{frame: 22, file: 'shots/play1.png'},
+					{frame: 34, file: 'shots/play2.png'},
+				],
+			},
+		});
+		expect(resolve(dirname(path), replay.cart.path)).toBe(cartPath);
+	});
+
+	it('writes out the generic input and only the shot frames that were driven', async () => {
+		await runPlaytest(shooting(['play0.png']), record('--frames', '20'));
+		const replay = parseReplay(
+			readFileSync(join(dir, 'rec', 'replay.json'), 'utf8'),
+		);
+		expect(replay.input).toContain('3:o');
+		expect(replay.shotFrames).toEqual([12]);
+		expect(replay.seed).toBeNull();
+	});
+
+	it('records a timed-out run, without older shots of a reused --shot-dir', async () => {
+		const shotDir = join(dir, 'shots');
+		mkdirSync(shotDir);
+		for (const f of ['play0.png', 'play1.png']) {
+			writeFileSync(join(shotDir, f), 'old');
+			utimesSync(join(shotDir, f), 1, 1);
+		}
+		await runPlaytest(
+			shooting(['play0.png'], 'timeout'),
+			record('--shot-dir', shotDir),
+		);
+		const {result} = parseReplay(
+			readFileSync(join(dir, 'rec', 'replay.json'), 'utf8'),
+		);
+		expect(result).toEqual({
+			exitReason: 'timeout',
+			shots: [{frame: 12, file: '../shots/play0.png'}],
+		});
+	});
+
+	it('refuses to replace a recorded run, before launching PICO-8', async () => {
+		mkdirSync(join(dir, 'rec'));
+		const path = join(dir, 'rec', 'replay.json');
+		writeFileSync(path, 'kept');
+		let launched = false;
+		const {stdout, exitCode} = await runPlaytest(() => {
+			launched = true;
+			return stubAdapter(drove('sentinel'));
+		}, record());
+		expect(exitCode).not.toBe(0);
+		expect(stdout).toContain('playtest-replay-exists');
+		expect(launched).toBe(false);
+		expect(readFileSync(path, 'utf8')).toBe('kept');
+	});
+
+	it('writes no replay without PICO-8, nor without --record', async () => {
+		await runPlaytest(() => stubAdapter(pico8NotFound()), record());
+		expect(existsSync(join(dir, 'rec', 'replay.json'))).toBe(false);
+		const {stdout} = await runPlaytest(shooting([]));
+		expect(JSON.parse(stdout)).not.toHaveProperty('replay');
 	});
 });

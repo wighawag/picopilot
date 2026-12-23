@@ -125,6 +125,19 @@ one-button/runner/flappy driver. `--seed n` injects `srand(n)` at cart start
 (never silent) so a random cart replays identically. Screenshots go to
 `--shot-dir` (default an isolated temp dir, NEVER `~/Desktop`).
 
+**Keep a run worth keeping: `--record <dir>`.** It writes `<dir>/replay.json`: the
+exact input timeline (in the `--input` grammar, so you can read, edit or paste
+it), the frame count, the seed, a hash of the cart that was played and the
+screenshots, which go to `<dir>/shots` unless you pass `--shot-dir`. Record the
+run that shows a bug, or the one that proves the game can be won. Pass `--seed`
+too if the cart uses `rnd()`: an unseeded cart may not play the same way again,
+and nor may one that reads the clock (`stat(80..95)`) or reseeds itself. A dir
+that already holds a replay is refused, never overwritten.
+
+```
+picopilot playtest run game.p8 --seed 1 --input "3:o, 40:o" --record replays/dies-at-gate
+```
+
 ### (A) Resumable LIVE session: `start` -> `step`/`input`/`shot` -> `stop`
 
 When you want to PLAY across turns (look at the last frame, decide, inject input,

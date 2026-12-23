@@ -1,0 +1,18 @@
+# A playtest replay is a versioned record of the effective run, driven again through the same transform
+
+`playtest run --record <dir>` writes `<dir>/replay.json`: format + version, the picopilot version, the cart (relative path + content hash), the input timeline in the `--input` grammar, frame count, shot frames, seed, and what the run produced (exit reason, screenshots). Replaying is `playtest run` fed from that file, over the ADR-0011 drive-transform, so there is no second driver and no second input format. A playtest used to leave nothing that said what was played, and a human reviewing a jam entry had to rebuild the run from the agent's session log.
+
+## Decisions
+
+- **The promise: same cart, same input, same seed, same run.** A cart that uses `rnd()` unseeded, reads the clock or reseeds itself may diverge. Recording does NOT add a seed by itself, because ADR-0011 never injects `srand` silently; `seed: null` says the run was not seeded.
+- **The effective run is recorded, not the flags.** The generic input, default frame count and default shot frames are written out, so changing those defaults later does not change old replays.
+- **The cart hash covers what plays.** It hashes the cart with every `#include` inlined and `__label__` left out. The scaffold cart is one `#include main.lua` line, so hashing the `.p8` file would miss nearly every edit, and baking a label at export must not make a replay look stale.
+- **The cart is referenced, not copied.** The hash detects a changed cart; getting the old one back is version control's job.
+- **An unknown version is refused, not guessed at.** So is an existing `replay.json` in the `--record` dir: a recording is kept on purpose, so it is never overwritten.
+- **Every run PICO-8 completes is recorded, including a timed-out one,** since a run that hangs is worth reproducing.
+
+## Considered Options
+
+- **Always record (rejected).** Every probe would leave files nobody asked for.
+- **Evolve the bench's `drive.json` (rejected).** It is the command's raw output, including error text, not a contract to read back.
+- **Hash the framebuffers and assert them on replay (deferred).** The version field leaves room for it.

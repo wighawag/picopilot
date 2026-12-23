@@ -3,21 +3,30 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	statSync,
 	writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
-import {isAbsolute, join, resolve} from 'node:path';
+import {isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {type Cli, Cli as IncurCli, z} from 'incur';
 import {
 	buildDriveHarness,
+	cartContentHash,
 	DEFAULT_ACK_TIMEOUT_MS,
+	DEFAULT_DRIVE_FRAMES,
 	DEFAULT_IDLE_TIMEOUT_MS,
+	DEFAULT_SHOT_FRAMES,
 	DONE_SENTINEL,
 	DriveError,
+	formatInputScript,
+	GENERIC_INPUT,
 	type Pico8Adapter,
 	PICO8_NOT_FOUND_MARKER,
 	parseButtons,
 	parseInputScript,
+	REPLAY_FILE,
+	type ReplayShot,
+	serializeReplay,
 	SessionClient,
 	SessionRegistry,
 	sessionExists,
@@ -33,6 +42,7 @@ import {
 	type Pico8AdapterFactory,
 } from './pico8-env.js';
 import {makeReadInclude} from './cart-includes.js';
+import {VERSION} from '../version.js';
 
 /**
  * Injects the PICO-8 adapter `playtest` uses (defaults to the shell adapter over
@@ -59,6 +69,16 @@ const START_POLL_MS = 50;
 /** Resolves a path argument to an absolute path (relative to cwd). */
 function resolvePath(p: string): string {
 	return isAbsolute(p) ? p : resolve(process.cwd(), p);
+}
+
+/** `to` relative to `fromDir`, with `/` separators on every platform. */
+function portablePath(fromDir: string, to: string): string {
+	return relative(fromDir, to).split(sep).join('/');
+}
+
+/** A file's modification time, or `undefined` when it does not exist. */
+function modifiedAt(path: string): number | undefined {
+	return statSync(path, {throwIfNoEntry: false})?.mtimeMs;
 }
 
 /** A small sleep for the `start` readiness poll. */
@@ -143,7 +163,13 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 				.string()
 				.optional()
 				.describe(
-					'Where PICO-8 writes gameplay screenshots (-desktop). Defaults to an isolated temp dir; NEVER ~/Desktop.',
+					'Where PICO-8 writes gameplay screenshots (-desktop). Defaults to an isolated temp dir (or <record>/shots with --record); NEVER ~/Desktop.',
+				),
+			record: z
+				.string()
+				.optional()
+				.describe(
+					'Keep this run: write <dir>/replay.json (the cart hash, the exact input timeline, frames, seed and screenshots). Refused if the dir already holds a replay. Add --seed if the cart uses rnd(), or the same input may not play out the same way.',
 				),
 			sentinel: z
 				.string()
@@ -189,6 +215,10 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 			seeded: z
 				.boolean()
 				.describe('Whether a --seed was injected (deterministic replay).'),
+			replay: z
+				.string()
+				.optional()
+				.describe('With --record: the absolute path of the replay.json.'),
 		}),
 		examples: [
 			{description: 'Playtest main.p8 with the generic driver (one-shot)'},
@@ -201,6 +231,11 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 				description: 'Deterministic replay with a fixed seed',
 				args: {cart: 'game.p8'},
 				options: {seed: 1, input: '3:4'},
+			},
+			{
+				description: 'Record the run into a folder',
+				args: {cart: 'game.p8'},
+				options: {seed: 1, input: '3:o', record: 'replays/first-jump'},
 			},
 		],
 		async run(ctx: any) {
@@ -237,6 +272,7 @@ async function runOneShot<R>(
 			seed?: number;
 			frames?: number;
 			shotDir?: string;
+			record?: string;
 			sentinel: string;
 			backstopMs: number;
 		};
@@ -257,7 +293,22 @@ async function runOneShot<R>(
 		});
 	}
 
-	let presses;
+	const recordDir =
+		options.record !== undefined ? resolvePath(options.record) : undefined;
+	const replayPath =
+		recordDir !== undefined ? join(recordDir, REPLAY_FILE) : undefined;
+	if (replayPath !== undefined && existsSync(replayPath)) {
+		return error({
+			code: 'playtest-replay-exists',
+			message: `${replayPath} already holds a recorded run; record into another dir, or delete that one first`,
+			exitCode: 1,
+		});
+	}
+
+	// Resolve the defaults HERE, so a recording holds the run that was played.
+	let presses = GENERIC_INPUT;
+	const frames = options.frames ?? DEFAULT_DRIVE_FRAMES;
+	const shotFrames = DEFAULT_SHOT_FRAMES.filter((f) => f < frames);
 	if (options.input !== undefined) {
 		try {
 			presses = parseInputScript(options.input);
@@ -270,14 +321,22 @@ async function runOneShot<R>(
 	}
 
 	let harness;
+	let cartHash: string | undefined;
 	try {
-		harness = buildDriveHarness(readFileSync(cartPath, 'utf8'), {
+		const cartText = readFileSync(cartPath, 'utf8');
+		const readInclude = makeReadInclude(cartPath);
+		harness = buildDriveHarness(cartText, {
 			presses,
-			frames: options.frames,
+			frames,
+			shotFrames,
 			seed: options.seed,
 			sentinel: options.sentinel,
-			readInclude: makeReadInclude(cartPath),
+			readInclude,
 		});
+		// Hashed BEFORE the run, so an edit made while it plays is not recorded.
+		if (recordDir !== undefined) {
+			cartHash = cartContentHash(cartText, readInclude);
+		}
 	} catch (e) {
 		if (e instanceof DriveError) {
 			return error({code: e.code, message: e.message, exitCode: 1});
@@ -288,11 +347,18 @@ async function runOneShot<R>(
 	const shotDir =
 		options.shotDir !== undefined
 			? resolvePath(options.shotDir)
-			: mkdtempSync(join(tmpdir(), 'picopilot-playtest-'));
+			: recordDir !== undefined
+				? join(recordDir, 'shots')
+				: mkdtempSync(join(tmpdir(), 'picopilot-playtest-'));
 	if (!existsSync(shotDir)) mkdirSync(shotDir, {recursive: true});
 
 	const drivenCart = join(shotDir, 'driven.p8');
 	writeFileSync(drivenCart, harness.cartText);
+
+	const shotFiles = shotFrames.map((frame, i) => {
+		const path = join(shotDir, `${harness.shotBasename}${i}.png`);
+		return {frame, path, before: modifiedAt(path)};
+	});
 
 	const adapter = adapterFactory(env as NodeJS.ProcessEnv);
 	const result = await adapter.drive({
@@ -312,6 +378,34 @@ async function runOneShot<R>(
 	}
 
 	const {screenshots, printh, exitReason} = result.value;
+
+	if (
+		recordDir !== undefined &&
+		replayPath !== undefined &&
+		cartHash !== undefined
+	) {
+		// Only the shots THIS run wrote: a reused --shot-dir may hold older ones.
+		const shots: ReplayShot[] = shotFiles
+			.filter(({path, before}) => {
+				const after = modifiedAt(path);
+				return after !== undefined && after !== before;
+			})
+			.map(({frame, path}) => ({frame, file: portablePath(recordDir, path)}));
+		mkdirSync(recordDir, {recursive: true});
+		writeFileSync(
+			replayPath,
+			serializeReplay({
+				tool: VERSION,
+				cart: {path: portablePath(recordDir, cartPath), sha256: cartHash},
+				input: formatInputScript(presses),
+				frames,
+				shotFrames,
+				seed: options.seed ?? null,
+				result: {exitReason, shots},
+			}),
+		);
+	}
+
 	const cta =
 		exitReason === 'timeout'
 			? {
@@ -339,6 +433,7 @@ async function runOneShot<R>(
 			steps: harness.script.length,
 			shotCount: harness.shotCount,
 			seeded: options.seed !== undefined,
+			...(replayPath !== undefined ? {replay: replayPath} : {}),
 		},
 		cta === undefined ? undefined : {cta},
 	);
