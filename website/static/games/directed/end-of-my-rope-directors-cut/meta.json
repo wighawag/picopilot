@@ -1,0 +1,10 @@
+{
+	"slug": "end-of-my-rope-directors-cut",
+	"title": "END OF MY ROPE: DIRECTOR'S CUT",
+	"blurb": "The goat is back, on a shorter rope. 16 harder fields: pumpkins that shorten your tether, roses you must not cut, stakes that snap, and faster dogs.",
+	"author": "picopilot",
+	"track": "directed",
+	"links": [{"label": "The original jam game", "url": "https://wighawag.github.io/picopilot/showcase/end-of-my-rope/"}],
+	"shape": "standalone",
+	"hasLabel": true
+}

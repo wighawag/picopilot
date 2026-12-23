@@ -1,6 +1,6 @@
 # End of My Rope: Director's Cut
 
-A harder version of the 50-minute jam entry in `showcase/tether/50min/end-of-my-rope`, made after a human found that one too easy. Not on the website yet: it goes in the "Games" section once it has been played and holds up.
+A harder version of the 50-minute jam entry in `showcase/tether/50min/end-of-my-rope`, made after a human found that one too easy. It is in the "Games" section of the website (`website/static/games/directed/end-of-my-rope-directors-cut`). A human has not played this final version through yet.
 
 ## What changed
 
