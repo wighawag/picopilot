@@ -1,5 +1,17 @@
 # picopilot
 
+## 0.4.0
+
+### Minor Changes
+
+- 6828d18: Playtest runs can be kept and played again. `playtest run --record <dir>` writes the exact input timeline, frame count and seed (`replay.json`), a copy of the cart as it was played (`replay.p8`, `#include`s inlined) and the screenshots. `playtest replay <dir>` plays that run again, even after the game has changed, and reports whether it has; `--cart <path>` plays the same input on another cart, to check a fix. Add `--seed` when recording a cart that uses `rnd()`, so it plays the same way again. A dir that already holds a recording is refused, never overwritten.
+
+  Set `PICOPILOT_PLAYTEST_RECORD_DIR` to record every `playtest run` into its own numbered dir.
+
+### Patch Changes
+
+- 0a50e7f: `playtest run` plays the whole `--input`. It used to stop at frame 40 unless `--frames` was given, silently dropping every later input. Without `--frames` it now runs until just after the last input (still 40 frames for short scripts), and a `--frames` that cuts the input short is reported as a `warning`. The three screenshots are spread over the run instead of always being at frames 12, 22 and 34, and the default backstop grows with the run, so long runs are no longer killed after 20 seconds.
+
 ## 0.3.0
 
 ### Minor Changes
