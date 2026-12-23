@@ -17,16 +17,18 @@ Options: `--theme <t>` (else random from `themes.txt`), `--minutes <n>` (default
 
 ## How it works
 
-1. **Brief.** Picks a theme (generic, multi-layer; see `themes.txt`), fills `prompt.md`, and launches the agent in an isolated scratch workdir with the full jam brief + the picopilot workflow.
-2. **Timed turn-loop + STEERING.** The agent works in bounded `pi` turns (session-continued, so context persists). Between turns, at 25/50/75/90/97% of the budget elapsed, the harness injects a "TIME REMAINING: ~N min" reminder (early = "get to a playable slice"; late = "STOP polishing, make sure it boots + is playable"). This is steering, not interrupting: no running turn is killed.
-3. **Deadline capture (Tier 0/1, objective).** At the deadline the harness stops the agent and records playability artifacts with picopilot itself: `verify` (static gate), a headless `run` (does it boot? screenshots), a scripted `run --input` (does it respond to input? compare screenshots), `tokens`.
-4. **Judge (Tier 2, subjective).** An independent `pi` agent scores the entry against `judge.md`'s rubric: PLAYABLE (gate), THEME FIT, MECHANIC ORIGINALITY (weighted highest), EXECUTION, POLISH, plus an overall verdict + a weighted /100.
+1. **Brief.** The agent gets only this repo's skills (`--no-skills --skill src/skills`), never an older picopilot installed on the machine; `entry.json` records which version it used. Picks a theme (generic, multi-layer; see `themes.txt`), fills `prompt.md`, and launches the agent in an isolated scratch workdir with the full jam brief + the picopilot workflow.
+2. **Timed turn-loop + STEERING.** The agent works in bounded `pi` turns (session-continued, so context persists). Between turns, at 25/50/75/90/97% of the budget elapsed, the harness injects a "TIME REMAINING: ~N min" reminder (early = "get to a playable slice"; late = "STOP polishing, make sure it boots + is playable"). A turn is capped at 7 minutes; one that hits the cap is killed, and the next message tells the agent so.
+3. **Fresh player.** When a quick turn changes nothing in the cart, the agent has run out of ideas. A second agent then plays the game from the screen only (`playtester.md`, about 8 minutes) and its report becomes the next message. The steering messages themselves stay generic, but this report is outside help the earlier jams did not have, so compare scores with that in mind. Twice at most; after that an idle agent ends the jam early. The report is kept in `bench-artifacts/playtester.md`.
+4. **Deadline capture (Tier 0/1, objective).** At the deadline the harness stops the agent and records playability artifacts with picopilot itself: `verify` (static gate), a headless `run` (does it boot? screenshots), a scripted `run --input` (does it respond to input? compare screenshots), `tokens`.
+5. **Judge (Tier 2, subjective).** An independent `pi` agent scores the entry against `judge.md`'s rubric: PLAYABLE (gate), THEME FIT, MECHANIC ORIGINALITY (weighted highest), EXECUTION, POLISH, plus an overall verdict + a weighted /100.
 
 ## Files
 
 - `run-jam.sh`: the harness (timer + steering + capture + judge).
 - `prompt.md`: the jam brief given to the agent (`__THEME__`/`__MINUTES__`/`__PICOPILOT__` substituted).
-- `judge.md`: the judge rubric.
+- `judge.md`: the judge rubric. CHALLENGE is reported outside the /100, so scores stay comparable with earlier jams.
+- `playtester.md`: the brief for the fresh player.
 - `themes.txt`: the generic theme bank.
 - `<workdir>/main.p8`, `JAM.md`, `bench-artifacts/`: an entry's output.
 - `bench-artifacts/plays/0001`, `0002`, ...: every `playtest run` and live session (`playtest start`) the agent made, in order, each with the cart as it was then. `picopilot playtest replay <dir>` plays one again. Tests the agent runs with its own bot code inside a cart (`picopilot run`) are not recorded.

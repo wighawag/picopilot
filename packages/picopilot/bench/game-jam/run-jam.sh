@@ -17,11 +17,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PICOPILOT_BIN="$(cd "$HERE/../../dist" && pwd)/bin.js"
 # picopilot's authored skills (incl. the game-jam pair). The jam prompt POINTS
 # AT the game-jam skill rather than inlining the guidance, so the agent must be
-# able to DISCOVER it. We pass this dir to `pi --skill` (which recurses and
-# loads every skill subdir) so the run sees the skills WITHOUT polluting the
-# user's global ~/.agents/skills. The judge does NOT get these (it has its own
-# rubric).
+# able to DISCOVER it. `--no-skills` turns OFF skill discovery, then `--skill`
+# loads every skill under this dir. Both are needed: on a name collision pi keeps
+# the FIRST skill it finds, so with discovery on, an older picopilot installed in
+# ~/.agents/skills silently wins (the tether jam ran on 0.2.1's skills that way).
+# The judge gets no skills at all (it has its own rubric).
 SKILLS_DIR="$(cd "$HERE/../../src/skills" && pwd)"
+SKILL_ARGS=(--no-skills --skill "$SKILLS_DIR")
 
 THEME=""
 MINUTES=50
@@ -76,6 +78,7 @@ if [ -z "${PICO8_PATH:-}" ]; then
   export PICO8_PATH
 fi
 
+PICOPILOT_VERSION="$(node "$PICOPILOT_BIN" --version 2>/dev/null | head -1)"
 SID="jam-${SLUG}-$(date +%s)"
 MODEL_ARGS=()
 [ -n "$MODEL" ] && MODEL_ARGS=(--model "$MODEL")
@@ -84,6 +87,7 @@ echo "=================================================================="
 echo " picopilot GAME JAM  |  theme: '$THEME'  |  budget: ${MINUTES}m"
 echo " workdir: $WORKDIR"
 echo " session: $SID"
+echo " skills:  $SKILLS_DIR (picopilot $PICOPILOT_VERSION)"
 echo "=================================================================="
 
 # Build the initial jam prompt (substitute theme / minutes / picopilot path).
@@ -97,6 +101,7 @@ secs_left() { echo $(( DEADLINE - $(date +%s) )); }
 # The per-turn time budget for a single `pi` invocation. We cap each turn so the
 # harness regains control to steer + to enforce the deadline. The agent keeps
 # working across turns via session continuation.
+CUT_OFF=0
 TURN_CAP_SECS=420   # 7 min max per turn (steer points are finer-grained than this via elapsed checks)
 
 # Session file locator (pi writes under ~/.pi/agent/sessions/<proj>/<ts>_<id>.jsonl).
@@ -114,22 +119,58 @@ find_session() {
 run_turn() { # $1 = message; runs one bounded pi turn in the workdir
   local msg="$1" sfile
   sfile="$(find_session)"
+  # A turn that hits the cap is killed mid-command and its output is lost (a
+  # refused SFX went unnoticed for 20 minutes that way), so say so next time.
+  if [ "$CUT_OFF" = "1" ]; then
+    msg="NOTE: your last turn was cut off after $((TURN_CAP_SECS / 60)) minutes, so its last commands may not have finished and you did not see their output. Check their results. $msg"
+  fi
   ( cd "$WORKDIR"
     # Keep every `playtest run` and live session the agent makes, each in its own numbered dir
     # (ADR-0021): `picopilot playtest replay <dir>` shows exactly what it played.
     export PICOPILOT_PLAYTEST_RECORD_DIR="$ART/plays"
     if [ -z "$sfile" ]; then
-      timeout "$TURN_CAP_SECS" pi -p --skill "$SKILLS_DIR" "${MODEL_ARGS[@]}" "$msg"
+      timeout "$TURN_CAP_SECS" pi -p "${SKILL_ARGS[@]}" "${MODEL_ARGS[@]}" "$msg"
     else
-      timeout "$TURN_CAP_SECS" pi -p --session "$sfile" --skill "$SKILLS_DIR" "${MODEL_ARGS[@]}" "$msg"
+      timeout "$TURN_CAP_SECS" pi -p --session "$sfile" "${SKILL_ARGS[@]}" "${MODEL_ARGS[@]}" "$msg"
     fi
   ) 2>&1 | tail -40
+  # pipefail: the pipeline carries timeout's 124.
+  if [ $? -eq 124 ]; then CUT_OFF=1; else CUT_OFF=0; fi
 }
 
 # --- The jam loop: initial brief, then steer between turns until the deadline ---
 echo ">>> [t=0] launching the agent on the jam..."
 run_turn "$PROMPT"
 
+# A finished agent answers "no changes" to every nudge (113 times in the tether
+# jam). Spot that and use the time: a FRESH agent plays the game without reading
+# its code and its report becomes the next message. When the agent is idle again
+# with nothing new to play, stop early instead of nudging until the deadline.
+cart_hash() { cat "$WORKDIR/main.p8" "$WORKDIR/main.lua" 2>/dev/null | sha256sum; }
+PLAYTEST_MINUTES=8
+PLAYED_HASH=""
+PLAYTESTS=0
+fresh_playtest() { # writes $ART/playtester.md; fails when there is no report
+  local dir="$ART/playtester" id="jam-player-$$-$PLAYTESTS" prompt sessions="$ART/playtester-session/$PLAYTESTS"
+  rm -rf "$dir"; mkdir -p "$dir"
+  cp "$WORKDIR/main.p8" "$dir/game.p8"
+  [ -f "$WORKDIR/main.lua" ] && cp "$WORKDIR/main.lua" "$dir/main.lua"
+  prompt="$(sed -e "s|__CART__|$dir/game.p8|g" -e "s|__PICOPILOT__|$PICOPILOT_BIN|g" -e "s|__ID__|$id|g" -e "s|__MINUTES__|$((PLAYTEST_MINUTES - 2))|g" "$HERE/playtester.md")"
+  ( cd "$dir"
+    export PICOPILOT_PLAYTEST_RECORD_DIR="$ART/playtester-plays"
+    timeout $(((PLAYTEST_MINUTES - 2) * 60)) pi -p --no-skills --no-context-files --session-dir "$sessions" "${MODEL_ARGS[@]}" "$prompt"
+    # A player deep in the game does not watch the clock: when its time is up,
+    # ask the same session for the report.
+    if [ $? -eq 124 ]; then
+      timeout 120 pi -p --no-skills --no-context-files --session "$(ls -t "$sessions"/*.jsonl | head -1)" "${MODEL_ARGS[@]}" \
+        "Time is up: stop playing. Without using any tool, write your report now, in the form you were given."
+    fi
+  ) > "$ART/playtester.md" 2> "$ART/playtester.log"
+  node "$PICOPILOT_BIN" playtest stop "$id" >/dev/null 2>&1 || true
+  grep -qi 'verdict' "$ART/playtester.md"
+}
+
+IDLE=0
 declare -A FIRED
 for frac in "${STEER_AT_FRAC[@]}"; do FIRED["$frac"]=0; done
 
@@ -150,6 +191,23 @@ while [ "$(secs_left)" -gt 0 ]; do
       break
     fi
   done
+  if [ "$IDLE" = "1" ] && [ "$(cart_hash)" != "$PLAYED_HASH" ] && [ "$PLAYTESTS" -lt 2 ] \
+    && [ "$(secs_left)" -gt $(( (PLAYTEST_MINUTES + 4) * 60 )) ]; then
+    echo ">>> [t=${elapsed}s, ~$(mins_left)m left] agent is idle: a fresh player tries the game..."
+    PLAYED_HASH="$(cart_hash)"
+    PLAYTESTS=$((PLAYTESTS + 1))
+    if fresh_playtest; then
+      msg="$(printf 'You have ~%s minute(s) left. Someone who had never seen your game or its code just played it. Their report:\n\n%s\n\nDecide what in it is right, and use the time you have left on that. They play slowly and through screenshots, so do not make the game easier just because they lost.' "$(mins_left)" "$(cat "$ART/playtester.md")")"
+    else
+      echo "!!! no usable playtester report (see $ART/playtester.log)"
+      continue
+    fi
+  elif [ "$IDLE" = "1" ] && [ -z "$msg" ]; then
+    echo ">>> [t=${elapsed}s, ~$(mins_left)m left] the agent has finished: stopping early."
+    break
+  fi
+  turn_start=$(date +%s)
+  hash_before="$(cart_hash)"
   if [ -n "$msg" ]; then
     echo ">>> [t=${elapsed}s, ~$(mins_left)m left] STEERING the agent..."
     run_turn "$msg"
@@ -158,6 +216,9 @@ while [ "$(secs_left)" -gt 0 ]; do
     echo ">>> [t=${elapsed}s, ~$(mins_left)m left] continue..."
     run_turn "Keep going on the jam. ~$(mins_left) minute(s) left."
   fi
+  # Idle = a quick turn that changed nothing in the cart.
+  IDLE=0
+  if [ -f "$WORKDIR/main.p8" ] && [ $(( $(date +%s) - turn_start )) -lt 60 ] && [ "$(cart_hash)" = "$hash_before" ]; then IDLE=1; fi
 done
 
 echo ">>> [DEADLINE] time is up. Capturing the entry..."
@@ -165,7 +226,7 @@ echo ">>> [DEADLINE] time is up. Capturing the entry..."
 # --- Tier-0/1 objective capture (playability, automated) ---
 cd "$WORKDIR"
 HAVE_CART=0; [ -f main.p8 ] && HAVE_CART=1
-echo "{\"haveCart\": $HAVE_CART, \"theme\": \"$THEME\", \"minutes\": $MINUTES}" > "$ART/entry.json"
+echo "{\"haveCart\": $HAVE_CART, \"theme\": \"$THEME\", \"minutes\": $MINUTES, \"picopilot\": \"$PICOPILOT_VERSION\", \"skills\": \"$SKILLS_DIR\"}" > "$ART/entry.json"
 
 if [ "$HAVE_CART" = "1" ]; then
   echo ">>> verify (static gate)..."
@@ -231,7 +292,7 @@ if [ "$DO_JUDGE" = "1" ] && [ "$HAVE_CART" = "1" ]; then
   # preserves the "agent session vs judge session" separation the old
   # --session-id "judge-..." gave us.
   ( cd "$WORKDIR"
-    timeout 600 pi -p --session-dir "$ART/judge-session" "${MODEL_ARGS[@]}" "$JPROMPT"
+    timeout 600 pi -p --no-skills --session-dir "$ART/judge-session" "${MODEL_ARGS[@]}" "$JPROMPT"
   ) 2>&1 | tee "$ART/verdict.txt" | tail -60
 fi
 

@@ -18,9 +18,14 @@ Score the entry on this rubric. Each axis is 1-5 (1 = absent/broken, 3 = compete
 4. EXECUTION (given the time budget: is it coherent, controllable, not buggy; is the scope right for the time)?
 5. POLISH (art / sound / feel, as a tie-breaker only, NOT a substitute for a game).
 
+Also report, OUTSIDE the score, so scores stay comparable with earlier jams:
+
+6. CHALLENGE (1-5): does the game ask the player to think or take risks, and does that grow? 1 = you win by walking at things, 3 = some levels can go wrong, 5 = later levels need a plan or real skill, and you can learn them. Use the per-level challenge table in `JAM.md` if there is one, and `bench-artifacts/playtester.md` if it exists (a player who had not seen the code). A bot beating a level proves it is possible, not that it is interesting. Say plainly if you think a person would find it TOO EASY or TOO HARD, and which levels.
+
 Then give:
 - an OVERALL verdict in one paragraph (is it a real, playable, themed game? what is the standout idea? what is the biggest weakness?),
 - a WEIGHTED SCORE out of 100 (roughly: playable 30, theme 20, originality 30, execution 15, polish 5; but let a broken/unplayable entry score low regardless),
+- CHALLENGE: the 1-5, and one of: too easy / about right / too hard / cannot tell,
 - a one-line "would a human find this a fun 60-second play? yes/no/borderline".
 
 Be a fair but demanding jam judge: reward a small, finished, original, playable idea over an ambitious broken one. Do not invent gameplay you cannot see in the code or screenshots. Output your rubric + verdict as clear text (you may also write it to `bench-artifacts/verdict.md`).
