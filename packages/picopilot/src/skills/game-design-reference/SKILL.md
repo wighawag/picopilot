@@ -44,6 +44,8 @@ The checks above only ever push a game EASIER, and "my bot can beat it" proves a
 - **Nobody wins:** check it is possible at all before calling it hard.
 - **Your best player wins every level in a few seconds:** the levels are short as well as beatable. Add a second problem to them, not a longer walk.
 
+**The length of the shortest solution is not the difficulty.** A 6-move level that turns on a behaviour the player has never been shown can be harder than a 15-move one built from known tricks. For each level, name the one thing the player must realise. If no earlier level showed it, teach it in an easier level first.
+
 **A bot that loses is not proof a level is too hard.** Random or clumsy input fails at things people find easy, and people learn between tries. Soften a level for a reason you can name in human terms (no time to react, no warning, no way out), never because a bot's win rate looks low. For action levels these players say little: judge those by how often the player is truly close to losing.
 
 ## Visibility: the player must see the player

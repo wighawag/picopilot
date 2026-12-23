@@ -63,3 +63,17 @@ What it does show:
 - `audio analyze` catches music that grates. It did not predict which of two acceptable tracks a listener prefers: both were nearly clean.
 - The first calibration came from conquest, where the accepted tracks were slow and sparse. The most visible difference here is pace: the preferred track is much busier. A likely reading, not proven, is that slow and sparse suited that game and not a quick, comic one.
 - Separate songs and minute-long loops did not make up for the rest.
+
+## Third listening test: one unheard tune at two paces, the calm one won (2026-12-23)
+
+To remove the familiarity bias, the same listener compared two arrangements of ONE tune they had never heard (the in-game melody and chords of the "Too Many Bobs" jam entry), blind, at matched loudness. They preferred the CALM one.
+
+| | calm (preferred) | lively |
+|---|---|---|
+| row length | 0.17 s (speed 20) | 0.10 s (speed 12) |
+| bass | held notes | short plucks, about 7 in every 16 rows |
+| mean RMS (before matching) | 0.102 | 0.119 |
+| centroid | 345 Hz | 303 Hz |
+| warnings | none | `repetitive` (19 s, against 32 s for calm, so it came round twice in the 40 s clip) |
+
+This supports the original slow and sparse rules, and suggests familiarity decided the second test. It is still one listener, and the lively version was a quick re-arrangement that also repeated sooner, so it does not show that lively music is wrong for every game.

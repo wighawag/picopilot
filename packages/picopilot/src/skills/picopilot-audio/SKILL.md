@@ -27,13 +27,13 @@ The `e` trap: `e0`-`e7` is an EFFECT, so note E with a length is `f-8` (F flat, 
 
 ## Taste: what makes game music pleasant (measured)
 
-**First choose a pace that suits the game.** Everything below was measured on ONE slow strategy game, whose accepted music was slow and sparse. Register, timbre and headroom keep music from grating in any game. Density and long held notes are the calm game's answer: a quick or comic game may want a faster row speed, short separate notes and a bass that keeps moving. The analyzer hears grating, not mood, so a clean analysis does not mean the music fits.
+The analyzer hears grating, not mood: a clean analysis does not mean the music fits the game.
 
 These rules come from a soundtrack a listener called shrill and grating, a revision called "far too violent", and the accepted versions (the taste finding has the numbers).
 
 - **Register.** Lead at `o3` or below (`o2 a` is 440 Hz), bass around `o1`, pads `o1`-`o2`. A lead and arpeggio at `o4` on square/pulse is what made the first track shrill.
 - **Timbre.** Soft: triangle `@0` and a quiet dampened organ `@5`. Harsh at volume: square `@3`, pulse `@4`, saw `@2`. Put `!dampen` on music voices. Noise drums and drop-kicks (`e3`) read as aggressive at default volumes; leave drums out of ambient music, or keep them at `v1`-`v2`.
-- **Density (calm games).** Rests are music. Write held notes with envelopes and gaps, not wall-to-wall 16th-note arpeggios at one volume.
+- **Density.** Rests are music. Write held notes with envelopes and gaps, not wall-to-wall 16th-note arpeggios at one volume.
 - **Form.** Title and in-game are DIFFERENT songs. In-game loops run about a minute, with sections (A/B), and a melody that plays only in some bars (a silent channel in a pattern costs nothing: it becomes OFF).
 - **Volume headroom.** Music mostly `v1`-`v2`, `v3` only on attacks; SFX `v4`-`v7` sit on top.
 - **Leave a channel for SFX.** Write music on channels 0-2 and play it with a mask: `music(n, fade, 7)` (channels 0-2), so `sfx()` always has channel 3.
