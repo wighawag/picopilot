@@ -42,9 +42,9 @@ picopilot's centroid reads about 5 % above the user's because it leaves the inau
 
 A loop is only detectable when the recording contains it at least twice, so render a long loop for more than twice its length (`music from-score` reports each song's `seconds`).
 
-## Second listening test: the rules lost (2026-12-23)
+## Second listening test: the livelier original won, with a familiarity bias (2026-12-23)
 
-The same listener heard two soundtracks for the tether jam game blind, as clips A and B, and preferred the ORIGINAL over a rewrite made to follow the rules above. They gave no reasons, and it is one comparison of two different compositions, so it shows the rules are not enough, not which rule is wrong.
+The same listener heard two soundtracks for the tether jam game blind, as clips A and B, and preferred the ORIGINAL over a rewrite made to follow the rules above. Asked why, they said "livelier, but to be fair it might just be that I am attached to it at this point": they had already played the game with the original music, so the test was not really blind. It is also one comparison of two different compositions. Treat it as a hint about pace, not a verdict on the rules. A fair test needs two versions of ONE tune, at two paces, that the listener has never heard.
 
 | | original (preferred) | rewrite (`from-score`, by the rules) |
 |---|---|---|
