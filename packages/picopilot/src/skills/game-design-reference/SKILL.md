@@ -33,6 +33,19 @@ Simple human reaction time is ~200-300ms (see a thing, press a button) and that 
 
 **The self-check.** Before calling a level done, ask: could a HUMAN with ~250ms reaction clear this, relying on telegraphed anticipation rather than frame-perfect timing? If clearing it needs your exact scripted frames, widen the window or add telegraphing.
 
+## Challenge: too easy is a defect too
+
+The checks above only ever push a game EASIER, and "my bot can beat it" proves a level is possible, not that it is worth playing. A level the player clears without thinking or taking a risk is filler, however fair it is. After the first level or two, every level must ASK something: a decision that can be wrong, or a risk that can be lost.
+
+**The self-check: play each level as someone who knows the controls and does not think.** Two players, several tries each: one always goes for the NEAREST goal, one takes the goals in RANDOM order. Neither looks ahead. Write down the win rate and time per level (`picopilot-debug` has the PICO-8 recipe), then read it:
+
+- **They win most tries, past the opening levels:** the level asks nothing. Make the order matter, take away slack (less time, less reach, fewer spare resources), or combine it with a mechanic already taught. Changing the scenery does not help.
+- **They never win, and your best player does:** there is something to work out. Good for a puzzle level.
+- **Nobody wins:** check it is possible at all before calling it hard.
+- **Your best player wins every level in a few seconds:** the levels are short as well as beatable. Add a second problem to them, not a longer walk.
+
+**A bot that loses is not proof a level is too hard.** Random or clumsy input fails at things people find easy, and people learn between tries. Soften a level for a reason you can name in human terms (no time to react, no warning, no way out), never because a bot's win rate looks low. For action levels these players say little: judge those by how often the player is truly close to losing.
+
 ## Visibility: the player must see the player
 
 If you `spr(n)` an entity, sprite n must actually be DRAWN (a non-empty sprite), or the entity is invisible and the game is unplayable however correct the logic. Prefer primitives (`circfill`, `rectfill`, `line`) for the player and key entities unless you have authored real sprites, primitives can never be an empty slot. The player, and every entity the player must track, must be visible and distinguishable on screen.

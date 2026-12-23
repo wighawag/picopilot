@@ -23,7 +23,7 @@ PICO-8 has no tempo and no per-note duration. An SFX is up to 32 ROWS at one `sp
 - **`v[...]` volume envelope**, one digit per row, last value held, the part after `/` is the release on each note's last rows: `v[3 2 2 2 1/1 0] a12`. Modal; `v<N>` clears it.
 - **`~N` delayed vibrato**: rows from N on get vibrato, so a long note starts plain and blooms: `~6`. `~0` turns it off.
 
-The `e` trap: `e0`-`e7` is an EFFECT, so note E with a length is `l8 e`, never `e8` (refused) or `e4` (silently effect 4).
+The `e` trap: `e0`-`e7` is an EFFECT, so note E with a length is `f-8` (F flat, the same pitch) or `l8 e`, never `e8` (refused) or `e4` (silently effect 4). Never filter a compose command's output: a refused sound leaves its slot silent. `picopilot verify` lists the silent slots your code plays.
 
 ## Taste: what makes game music pleasant (measured)
 

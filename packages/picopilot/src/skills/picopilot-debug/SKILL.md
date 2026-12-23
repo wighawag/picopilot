@@ -17,6 +17,8 @@ envelope. It is STATIC and NEVER runs the cart, so:
 
 - A green verify means "well-formed", NOT "it runs". The passing result points
   you at `picopilot run` to confirm the cart boots. Do not stop at green.
+- `warnings` on a pass list calls that draw an EMPTY sprite or play a SILENT sfx or
+  pattern. The cart runs without them, so nothing else will tell you. Fix each one.
 - A fail lists WHICH check flunked (over budget, or a malformed cart), so you fix
   the named thing.
 - With shrinko absent, verify is `gate-incapable` (a distinct nonzero outcome,
@@ -204,6 +206,55 @@ session (A) for true continuity: long games, or games that reseed from a
 NON-deterministic source (wall-clock/entropy) mid-run and so cannot be replayed
 from frame 0. Both drive the SAME cart-side transform; only the host lifecycle
 differs.
+
+## Is it too easy? Run players through every level
+
+`game-design-reference` asks for the win rate of players who do not think. Do it INSIDE the real cart, on a copy: replace `btn`/`btnp`, then call the game's own `_update` in a loop from `_init`. Nothing is drawn and no frame is waited for, so hundreds of plays take about a minute. Append this to a copy of `main.lua` (`bot.lua`, with a `bot.p8` that includes it), fill in the four marked places, and `picopilot run bot.p8 --backstop-ms 100000`:
+
+```lua
+held,prev=0,0
+function btn(b) return b and held>>b&1>0 or not b and held end
+function btnp(b) local e=held&~prev return b and e>>b&1>0 or not b and e end
+function sfx() end music=sfx
+_init0,_update0=_init,_update
+function _update() end
+function _draw() end
+function player()                      -- (1) the buttons to hold this frame
+ if(not cur or gone(cur) or stall>60) cur,stall,best=pick(),0,999
+ if(not cur) return 0
+ local d=abs(cur.x-p.x)+abs(cur.y-p.y)
+ if d<best then best=d stall=0 else stall+=1 end
+ if(stall>6 and stall%20<8) return side -- stuck: sidestep, picked per try
+ return (cur.x<p.x-1 and 1 or cur.x>p.x+1 and 2 or 0)+(cur.y<p.y-1 and 4 or cur.y>p.y+1 and 8 or 0)
+end
+function pick()                        -- (2) your list of goals
+ if(random) return rnd(goals)
+ local n,b=nil,999
+ for o in all(goals) do local d=abs(o.x-p.x)+abs(o.y-p.y) if(d<b) n,b=o,d end
+ return n
+end
+function gone(o) return count(goals,o)==0 end
+function _init()
+ _init0()
+ for lv=1,num_levels do
+  for r=0,1 do
+   random=r==1
+   local won,secs=0,0
+   for try=1,10 do
+    load_level(lv) srand(try)          -- (3) start a level, already in play
+    cur,stall,best,held,prev,side=nil,0,999,0,0,2^flr(rnd(4))
+    local f=0
+    while playing() and f<900 do prev=held held=player() _update0() f+=1 end
+    if(won_level()) won+=1 secs+=f/30  -- (4) playing() and won_level(); 900 frames = give up after 30s
+   end
+   printh(lv..(random and " random " or " nearest ")..won.."/10"..(won>0 and " "..flr(secs/won).."s" or ""))
+  end
+ end
+ printh("__PICOPILOT_DONE__")
+end
+```
+
+Give the player everything the CONTROLS teach (hold the button near a thing that needs it, circle a thing that must be circled) and nothing about the PLAN; a player that does not know the controls loses everywhere and tells you nothing. In `_update60` games, replace `_update` and count 60 frames a second.
 
 ## Ship it: `picopilot export` and the label splash
 
