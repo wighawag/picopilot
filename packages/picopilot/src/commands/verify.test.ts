@@ -136,6 +136,23 @@ describe('picopilot verify: pass (integrity + tokens both green)', () => {
 		expect(out.checks.tokens).toBe(true);
 		expect(out.tokens).toBe(512);
 		expect(out.budget).toBe(8192);
+		expect(out.warnings).toBeUndefined();
+	});
+
+	it('warns about a silent sfx in an included file, and still passes', async () => {
+		writeFileSync(join(dir, 'main.lua'), 'sfx(3)\n');
+		writeFileSync(
+			cartPath,
+			GOOD_CART.replace('print("hi")', '#include main.lua'),
+		);
+		const {stdout, exitCode} = await runVerify(() =>
+			stubAdapter(present(false)),
+		);
+		expect(exitCode).toBe(0);
+		const out = JSON.parse(stdout);
+		expect(out.status).toBe('pass');
+		expect(out.warnings).toHaveLength(1);
+		expect(out.warnings[0]).toContain('sfx(3)');
 	});
 
 	it('SELF-SCOPES: the envelope states it is static and passing does not mean the cart runs', async () => {

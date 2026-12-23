@@ -2,11 +2,14 @@ import {existsSync, readFileSync} from 'node:fs';
 import {isAbsolute, resolve} from 'node:path';
 import {type Cli, z} from 'incur';
 
+import {findEmptyReferences} from '../engine/cart/empty-refs.js';
 import {Cart, CartParseError} from '../engine/cart/index.js';
+import {resolveIncludes} from '../engine/pico8/drive.js';
 import {
 	type ShrinkoAdapter,
 	ShrinkoParseError,
 } from '../engine/shrinko/index.js';
+import {makeReadInclude} from './cart-includes.js';
 import {
 	createShellShrinkoFactory,
 	type ShrinkoAdapterFactory,
@@ -86,6 +89,9 @@ function checkIntegrity(text: string): IntegrityResult {
  * - **tokens** — the cart is within the 8,192-token budget (via the shrinko
  *   adapter `--count`).
  *
+ * A pass can carry `warnings`: calls that draw an empty sprite or play a silent
+ * slot. They never fail the gate.
+ *
  * (Lint folds in when the lint task lands; in v1-core verify = tokens +
  * integrity.)
  *
@@ -156,6 +162,12 @@ export function registerVerify(
 				.describe('Per-check pass/fail, so the agent sees WHAT was checked.'),
 			tokens: z.number().describe('The token count shrinko reported.'),
 			budget: z.number().describe('The token budget checked against (8192).'),
+			warnings: z
+				.array(z.string())
+				.optional()
+				.describe(
+					'Calls that draw an empty sprite or play a silent slot. They do not fail the gate (silence is legal), but each is something the player will not see or hear.',
+				),
 		}),
 		examples: [
 			{description: 'Verify main.p8'},
@@ -232,6 +244,12 @@ export function registerVerify(
 
 			// PASS (exit 0): both static checks green. Self-scope, then CTA to `run` so
 			// the agent is led from well-formed to actually-boots (ADR-0003 CTA).
+			const cart = Cart.parse(text);
+			const lua = resolveIncludes(
+				cart.getSection('lua') ?? '',
+				makeReadInclude(cartPath),
+			);
+			const warnings = findEmptyReferences(cart, lua).map((r) => r.message);
 			return ok(
 				{
 					status: 'pass' as const,
@@ -239,6 +257,7 @@ export function registerVerify(
 					checks: {integrity: true, tokens: true},
 					tokens,
 					budget: TOKEN_BUDGET,
+					...(warnings.length > 0 && {warnings}),
 				},
 				{
 					cta: {
