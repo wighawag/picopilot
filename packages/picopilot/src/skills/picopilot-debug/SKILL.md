@@ -121,7 +121,10 @@ frame 0, the same "just press these" form as the session `input` verb) OR a
 timeline of `frame:button` (a single press, one clean `btnp` edge) /
 `from-to:button` (a hold). A button is a NAME (`o x left right up down`, aliases
 `l r u d`, PICO-8 keys `z`/`x`) or a bit `0..5`. Omit `--input` for the generic
-one-button/runner/flappy driver. `--seed n` injects `srand(n)` at cart start
+one-button/runner/flappy driver. The run lasts until just after your last input
+(at least 40 frames) and takes three screenshots across it, the last one after
+that input. It plays in REAL TIME (1000 frames is about 34 s at 30fps). Pass
+`--frames` to go on longer. `--seed n` injects `srand(n)` at cart start
 (never silent) so a random cart replays identically. Screenshots go to
 `--shot-dir` (default an isolated temp dir, NEVER `~/Desktop`).
 

@@ -383,13 +383,39 @@ export const GENERIC_INPUT: readonly ScriptedPress[] = [
 	{from: 30, to: 30, bit: BUTTON_BITS.o},
 ];
 
-/**
- * The default number of frames the generic/one-shot driver advances the cart, and
- * the shot points within it. Chosen (per the spike) to catch LIVE play soon after
- * the start press (before any death/retry churn) then a couple more spread out.
- */
+/** How many frames a run lasts when nothing asks for more. */
 export const DEFAULT_DRIVE_FRAMES = 40;
-export const DEFAULT_SHOT_FRAMES: readonly number[] = [12, 22, 34];
+
+/** Frames driven after the last scripted input, so its effect is seen. */
+const FRAMES_AFTER_INPUT = 10;
+
+/** How far before the end the last screenshot is, always after the last input. */
+const LAST_SHOT_BEFORE_END = 6;
+
+/**
+ * How long to drive an input script when no frame count is given: to just after
+ * its last input, and at least {@link DEFAULT_DRIVE_FRAMES}. A fixed length would
+ * silently drop every input past it.
+ */
+export function framesForInput(presses: readonly ScriptedPress[]): number {
+	return presses.reduce(
+		(frames, p) => Math.max(frames, p.to + 1 + FRAMES_AFTER_INPUT),
+		DEFAULT_DRIVE_FRAMES,
+	);
+}
+
+/**
+ * The frames a run of `frames` is screenshotted at: three across the run, the
+ * last near its end. For the default run that is 12, 22 and 34, chosen (per the
+ * spike) to catch LIVE play soon after the start press, before any death/retry.
+ */
+export function defaultShotFrames(frames: number): number[] {
+	const last = Math.max(0.85 * frames, frames - LAST_SHOT_BEFORE_END);
+	const shots = [0.3 * frames, 0.55 * frames, last].map((f) =>
+		Math.min(Math.round(f), frames - 1),
+	);
+	return [...new Set(shots)];
+}
 
 /**
  * The driven-run SPEC the transform expands: either an explicit per-frame press
@@ -401,7 +427,7 @@ export interface DriveSpec {
 	readonly presses?: readonly ScriptedPress[];
 	/** Total frames to advance the driven cart (defaults to {@link DEFAULT_DRIVE_FRAMES}). */
 	readonly frames?: number;
-	/** The frames to screenshot at (defaults to {@link DEFAULT_SHOT_FRAMES}). */
+	/** The frames to screenshot at (defaults to {@link defaultShotFrames}). */
 	readonly shotFrames?: readonly number[];
 	/**
 	 * The opt-in determinism seed (US #4, ADR-0011): iff given, the transform
@@ -494,7 +520,7 @@ export const SHOT_BASENAME = 'play' as const;
 export function buildDriveScript(spec: DriveSpec): DriveCommand[] {
 	const presses = spec.presses ?? GENERIC_INPUT;
 	const frames = spec.frames ?? DEFAULT_DRIVE_FRAMES;
-	const shotFrames = new Set(spec.shotFrames ?? DEFAULT_SHOT_FRAMES);
+	const shotFrames = new Set(spec.shotFrames ?? defaultShotFrames(frames));
 	const held = pressesToHeld(presses, frames);
 
 	const script: DriveCommand[] = [];

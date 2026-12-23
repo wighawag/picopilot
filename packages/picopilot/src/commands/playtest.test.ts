@@ -377,13 +377,13 @@ describe('picopilot playtest run --record', () => {
 		expect(resolve(dirname(path), replay.cart.path)).toBe(cartPath);
 	});
 
-	it('writes out the generic input and only the shot frames that were driven', async () => {
+	it('writes out the generic input and only shot frames that were driven', async () => {
 		await runPlaytest(shooting(['play0.png']), record('--frames', '20'));
 		const replay = parseReplay(
 			readFileSync(join(dir, 'rec', 'replay.json'), 'utf8'),
 		);
 		expect(replay.input).toContain('3:o');
-		expect(replay.shotFrames).toEqual([12]);
+		expect(replay.shotFrames).toEqual([6, 11, 17]);
 		expect(replay.seed).toBeNull();
 	});
 
@@ -589,5 +589,55 @@ describe('picopilot playtest replay', () => {
 		);
 		expect(exitCode).not.toBe(0);
 		expect(stdout).toContain('set PICO8_PATH or install PICO-8');
+	});
+});
+
+describe('picopilot playtest run: how long a run lasts', () => {
+	async function run(...extra: string[]) {
+		const seen: {options?: DriveOptions} = {};
+		const {stdout} = await runPlaytest(
+			() => stubAdapter(drove('sentinel'), seen),
+			['playtest', 'run', cartPath, ...extra, '--json'],
+		);
+		const cmds = new BlockDecoder().push(seen.options!.blocks);
+		return {
+			out: JSON.parse(stdout),
+			backstopMs: seen.options!.backstopMs,
+			frames: cmds.filter((c) => c.op === 'step').length,
+			held: cmds.flatMap((c) => (c.op === 'input' ? [c.held] : [])),
+		};
+	}
+
+	it('plays the whole --input when --frames is not given', async () => {
+		const {out, frames, held, backstopMs} = await run(
+			'--input',
+			'5:o, 900-1200:right',
+		);
+		expect(frames).toBe(1211);
+		expect(held).toContain(0b10);
+		expect(out).not.toHaveProperty('warning');
+		// The cart plays in real time (~34ms a frame): the backstop must allow it.
+		expect(backstopMs).toBeGreaterThan(1211 * 34 + 10_000);
+	});
+
+	it('keeps the short default run without --input, or with a short one', async () => {
+		expect((await run()).frames).toBe(40);
+		expect((await run('--input', 'z')).frames).toBe(40);
+	});
+
+	it('names the input an explicit --frames cuts off', async () => {
+		const {out, frames} = await run(
+			'--input',
+			'5:o, 30-50:x',
+			'--frames',
+			'40',
+		);
+		expect(frames).toBe(40);
+		expect(out.warning).toContain('30-50:x');
+		expect(out.warning).not.toContain('5:o');
+	});
+
+	it('an explicit --backstop-ms wins', async () => {
+		expect((await run('--backstop-ms', '1234')).backstopMs).toBe(1234);
 	});
 });

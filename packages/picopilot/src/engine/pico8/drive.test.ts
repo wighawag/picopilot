@@ -2,6 +2,8 @@ import {describe, expect, it} from 'vitest';
 import {Cart} from '../cart/index.js';
 import {DONE_SENTINEL} from './adapter.js';
 import {
+	defaultShotFrames,
+	framesForInput,
 	ACK,
 	BLOCK_SIZE,
 	BUTTON_BITS,
@@ -430,6 +432,25 @@ describe('buildDriveHarness (the throwaway driven cart, ADR-0011)', () => {
 			throw new Error('expected a refusal');
 		} catch (e) {
 			expect((e as DriveError).code).toBe('playtest-cart-parse-error');
+		}
+	});
+});
+
+describe('defaultShotFrames', () => {
+	it('spreads three shots over the run, the last near its end', () => {
+		expect(defaultShotFrames(40)).toEqual([12, 22, 34]);
+		expect(defaultShotFrames(430)).toEqual([129, 237, 424]);
+	});
+
+	it('stays inside a very short run', () => {
+		expect(defaultShotFrames(1)).toEqual([0]);
+		expect(defaultShotFrames(3)).toEqual([1, 2]);
+	});
+
+	it('takes the last shot after the last input', () => {
+		for (const to of [0, 29, 35, 420]) {
+			const frames = framesForInput([{from: to, to, bit: 4}]);
+			expect(defaultShotFrames(frames).at(-1)).toBeGreaterThan(to);
 		}
 	});
 });

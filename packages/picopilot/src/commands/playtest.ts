@@ -24,12 +24,12 @@ import {
 	buildDriveHarness,
 	cartContentHash,
 	DEFAULT_ACK_TIMEOUT_MS,
-	DEFAULT_DRIVE_FRAMES,
 	DEFAULT_IDLE_TIMEOUT_MS,
-	DEFAULT_SHOT_FRAMES,
+	defaultShotFrames,
 	DONE_SENTINEL,
 	DriveError,
 	formatInputScript,
+	framesForInput,
 	GENERIC_INPUT,
 	type Pico8Adapter,
 	PICO8_NOT_FOUND_MARKER,
@@ -73,10 +73,12 @@ const defaultAdapterFactory: Pico8AdapterFactory = createShellAdapterFactory();
 
 /**
  * The default backstop: kill a driven cart that never signals/exits after this
- * many ms. Larger than `run`'s screenshot default because a driven run advances
- * a scripted sequence of frames (plus PICO-8 startup), not a single quick pass.
+ * many ms, plus {@link BACKSTOP_MS_PER_COMMAND} for each command sent. The cart
+ * plays in REAL TIME, one command per frame (about 34ms at 30fps), so a fixed
+ * limit would kill a long run that is doing fine.
  */
-const DEFAULT_BACKSTOP_MS = 20_000;
+const BASE_BACKSTOP_MS = 20_000;
+const BACKSTOP_MS_PER_COMMAND = 50;
 
 /** How long `start` waits for the daemon to become READY (socket) or report absent. */
 const START_READY_TIMEOUT_MS = 15_000;
@@ -206,7 +208,7 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 				.positive()
 				.optional()
 				.describe(
-					'How many frames to drive the cart for (defaults to a short window that reaches play).',
+					'How many frames to drive the cart for, in real time (30 or 60 per second). Defaults to just after the last --input, and at least 40.',
 				),
 			shotDir: z
 				.string()
@@ -230,13 +232,17 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 				.number()
 				.int()
 				.positive()
-				.default(DEFAULT_BACKSTOP_MS)
+				.optional()
 				.describe(
-					'Safety backstop: kill PICO-8 after this many ms if it never signals.',
+					'Safety backstop: kill PICO-8 after this many ms if it never signals. Defaults to 20s plus time for the frames driven.',
 				),
 		}),
 		env: PLAYTEST_RUN_ENV,
 		output: RUN_OUTPUT.extend({
+			warning: z
+				.string()
+				.optional()
+				.describe('Set when --frames is too short to play all of --input.'),
 			replay: z
 				.string()
 				.optional()
@@ -301,9 +307,9 @@ function buildPlaytestGroup(adapterFactory: Pico8AdapterFactory): Cli.Cli {
 				.number()
 				.int()
 				.positive()
-				.default(DEFAULT_BACKSTOP_MS)
+				.optional()
 				.describe(
-					'Safety backstop: kill PICO-8 after this many ms if it never signals.',
+					'Safety backstop: kill PICO-8 after this many ms if it never signals. Defaults to 20s plus time for the frames driven.',
 				),
 		}),
 		env: PLAYTEST_ENV,
@@ -391,7 +397,8 @@ interface DrivePlan {
 	readonly shotFrames: readonly number[];
 	readonly seed?: number;
 	readonly sentinel: string;
-	readonly backstopMs: number;
+	/** Defaults to one that fits the length of the run. */
+	readonly backstopMs?: number;
 	/** Picks the shot dir; called only once the plan is known to be drivable. */
 	readonly shotDir: () => string;
 }
@@ -462,7 +469,9 @@ async function drivePlan(
 		shotDir,
 		blocks: harness.blocks,
 		sentinel: plan.sentinel,
-		backstopMs: plan.backstopMs,
+		backstopMs:
+			plan.backstopMs ??
+			BASE_BACKSTOP_MS + harness.script.length * BACKSTOP_MS_PER_COMMAND,
 	});
 	if (!result.ok) return {ok: false, error: pico8NotFoundError(result)};
 
@@ -538,7 +547,7 @@ async function runOneShot<R>(
 			shotDir?: string;
 			record?: string;
 			sentinel: string;
-			backstopMs: number;
+			backstopMs?: number;
 		};
 		env: {PICO8_PATH?: string; PATH?: string; [RECORD_DIR_ENV]?: string};
 		error: (e: CommandError) => R;
@@ -574,8 +583,6 @@ async function runOneShot<R>(
 
 	// Resolve the defaults HERE, so a recording holds the run that was played.
 	let presses = GENERIC_INPUT;
-	const frames = options.frames ?? DEFAULT_DRIVE_FRAMES;
-	const shotFrames = DEFAULT_SHOT_FRAMES.filter((f) => f < frames);
 	if (options.input !== undefined) {
 		try {
 			presses = parseInputScript(options.input);
@@ -586,6 +593,14 @@ async function runOneShot<R>(
 			throw e;
 		}
 	}
+
+	// The generic input is tuned to the default length, so it does not extend it.
+	const frames =
+		options.frames ??
+		framesForInput(options.input === undefined ? [] : presses);
+	const shotFrames = defaultShotFrames(frames);
+	const cut =
+		options.input === undefined ? [] : presses.filter((p) => p.to >= frames);
 
 	// Every include is read ONCE, so the recorded cart is exactly the driven one
 	// even if the game is edited while it plays.
@@ -649,7 +664,15 @@ async function runOneShot<R>(
 	}
 
 	return ok(
-		{...driven.outcome, ...(replay !== undefined ? {replay} : {})},
+		{
+			...driven.outcome,
+			...(cut.length > 0
+				? {
+						warning: `the run stopped after ${frames} frames, before the end of this input: ${formatInputScript(cut)}. Raise --frames, or leave it out to play the whole input.`,
+					}
+				: {}),
+			...(replay !== undefined ? {replay} : {}),
+		},
 		timeoutCta(driven.outcome.exitReason),
 	);
 }
