@@ -216,7 +216,7 @@ b_held,b_prev=0,0
 function btn(b) return b and b_held>>b&1>0 or not b and b_held end
 function btnp(b) local e=b_held&~b_prev return b and e>>b&1>0 or not b and e end
 b_clk=0                                -- the real clock stands still in here
-function time() return b_clk/30 end
+function time() return b_clk end
 if(type(t)=="function") t=time
 function sfx() end music=sfx
 _init0,_update0=_init,_update
@@ -247,7 +247,7 @@ function _init()
     load_level(lv) srand(try)          -- (3) start a level, already in play
     b_cur,b_stall,b_best,b_held,b_prev,b_side=nil,0,999,0,0,2^flr(rnd(4))
     local f=0
-    while playing() and f<900 do b_prev=b_held b_held=b_player() _update0() f+=1 b_clk+=1 end
+    while playing() and f<900 do b_prev=b_held b_held=b_player() _update0() f+=1 b_clk+=1/30 end
     if(won_level()) won+=1 secs+=f/30  -- (4) playing() and won_level(); 900 frames = give up after 30s
    end
    printh(lv..(b_random and " random " or " nearest ")..won.."/10"..(won>0 and " "..flr(secs/won).."s" or ""))
@@ -257,7 +257,7 @@ function _init()
 end
 ```
 
-Give the player everything the CONTROLS teach (hold the button near a thing that needs it, circle a thing that must be circled) and nothing about the PLAN; a player that does not know the controls loses everywhere and tells you nothing. In `_update60` games, replace `_update` with `_update60` and 30 with 60.
+Give the player everything the CONTROLS teach (hold the button near a thing that needs it, circle a thing that must be circled) and nothing about the PLAN; a player that does not know the controls loses everywhere and tells you nothing. In `_update60` games, replace `_update` with `_update60`, 30 with 60 and 900 with 1800.
 
 ## Ship it: `picopilot export` and the label splash
 

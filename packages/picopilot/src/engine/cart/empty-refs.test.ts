@@ -55,6 +55,7 @@ describe('findEmptyReferences', () => {
 		expect(refs('sset(0,0,8) spr(3,0,0) sfx(3)')).toEqual(['sfx 3']);
 		expect(refs('memcpy(0,0x8000,64) spr(3,0,0) sfx(3)')).toEqual([]);
 		expect(refs('px9_decomp(0,0,0x2000,sget,sset) spr(3,0,0)')).toEqual([]);
+		expect(refs('p.reload-=1 sfx(3)')).toEqual(['sfx 3']);
 		expect(refs('local p=poke p(0,1) spr(3,0,0) sfx(3)')).toEqual([]);
 	});
 });
