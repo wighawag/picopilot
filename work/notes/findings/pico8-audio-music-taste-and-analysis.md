@@ -41,3 +41,25 @@ picopilot's centroid reads about 5 % above the user's because it leaves the inau
 | near-silent | mean RMS < 0.01 | nothing captured |
 
 A loop is only detectable when the recording contains it at least twice, so render a long loop for more than twice its length (`music from-score` reports each song's `seconds`).
+
+## Second listening test: the rules lost (2026-12-23)
+
+The same listener heard two soundtracks for the tether jam game blind, as clips A and B, and preferred the ORIGINAL over a rewrite made to follow the rules above. They gave no reasons, and it is one comparison of two different compositions, so it shows the rules are not enough, not which rule is wrong.
+
+| | original (preferred) | rewrite (`from-score`, by the rules) |
+|---|---|---|
+| form | one song for title and game, 24 s loop | title 34 s, in-game 64 s, melody in half the bars |
+| row length | 0.11 s (speed 13) | 0.13 s title, 0.17 s in-game |
+| bass notes per second | about 4.5 | about 1.1 in-game |
+| lead | short separate notes, about 4 a second when it plays | held notes, about 1.5 a second |
+| rhythm | off-beat chords on tilted saw (`@1`) | soft off-beat organ (`@5`) |
+| mean RMS | 0.116 | 0.095 title, 0.076 in-game |
+| centroid, above 2 kHz | 271 Hz, 0.3 % | 303-349 Hz, 0 % |
+| dynamic range | 10.5 dB | 13.6-14.5 dB |
+| warnings | none | one mild `spikes` |
+
+What it does show:
+
+- `audio analyze` catches music that grates. It did not predict which of two acceptable tracks a listener prefers: both were nearly clean.
+- The first calibration came from conquest, where the accepted tracks were slow and sparse. The most visible difference here is pace: the preferred track is much busier. A likely reading, not proven, is that slow and sparse suited that game and not a quick, comic one.
+- Separate songs and minute-long loops did not make up for the rest.
