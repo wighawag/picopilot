@@ -21,13 +21,14 @@ export interface EmptyReference {
  */
 export function findEmptyReferences(cart: Cart, lua: string): EmptyReference[] {
 	const code = stripCommentsAndStrings(lua);
-	if (/\b(poke[24]?|memcpy|memset|reload)\s*\(/.test(code)) return [];
+	// The bare names, not calls: `sset` and friends are also passed around.
+	if (/\b(poke[24]?|memcpy|memset|reload)\b/.test(code)) return [];
 
 	const found: EmptyReference[] = [];
 	const sfxRows = readSfxRows(cart);
 	const silent = (slot: number) => isSilentSfx(sfxRows[slot]);
 
-	if (!/\bsset\s*\(/.test(code)) {
+	if (!/\bsset\b/.test(code)) {
 		const sheet = GfxSheet.fromBody(cart.getSection('gfx'));
 		const seen = new Set<number>();
 		for (const args of literalCalls(code, 'spr')) {

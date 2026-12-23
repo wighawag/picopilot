@@ -79,6 +79,23 @@ function checkIntegrity(text: string): IntegrityResult {
 }
 
 /**
+ * The advisory empty-slot warnings. A section the check cannot read gives none:
+ * advice must never turn a passing gate into a crash.
+ */
+function emptyReferenceWarnings(text: string, cartPath: string): string[] {
+	try {
+		const cart = Cart.parse(text);
+		const lua = resolveIncludes(
+			cart.getSection('lua') ?? '',
+			makeReadInclude(cartPath),
+		);
+		return findEmptyReferences(cart, lua).map((r) => r.message);
+	} catch {
+		return [];
+	}
+}
+
+/**
  * Registers `picopilot verify` (US #15, #18), the STATIC cart-acceptance gate an
  * agent drives each iteration toward.
  *
@@ -244,12 +261,7 @@ export function registerVerify(
 
 			// PASS (exit 0): both static checks green. Self-scope, then CTA to `run` so
 			// the agent is led from well-formed to actually-boots (ADR-0003 CTA).
-			const cart = Cart.parse(text);
-			const lua = resolveIncludes(
-				cart.getSection('lua') ?? '',
-				makeReadInclude(cartPath),
-			);
-			const warnings = findEmptyReferences(cart, lua).map((r) => r.message);
+			const warnings = emptyReferenceWarnings(text, cartPath);
 			return ok(
 				{
 					status: 'pass' as const,

@@ -212,49 +212,52 @@ differs.
 `game-design-reference` asks for the win rate of players who do not think. Do it INSIDE the real cart, on a copy: replace `btn`/`btnp`, then call the game's own `_update` in a loop from `_init`. Nothing is drawn and no frame is waited for, so hundreds of plays take about a minute. Append this to a copy of `main.lua` (`bot.lua`, with a `bot.p8` that includes it), fill in the four marked places, and `picopilot run bot.p8 --backstop-ms 100000`:
 
 ```lua
-held,prev=0,0
-function btn(b) return b and held>>b&1>0 or not b and held end
-function btnp(b) local e=held&~prev return b and e>>b&1>0 or not b and e end
+b_held,b_prev=0,0
+function btn(b) return b and b_held>>b&1>0 or not b and b_held end
+function btnp(b) local e=b_held&~b_prev return b and e>>b&1>0 or not b and e end
+b_clk=0                                -- the real clock stands still in here
+function time() return b_clk/30 end
+if(type(t)=="function") t=time
 function sfx() end music=sfx
 _init0,_update0=_init,_update
 function _update() end
 function _draw() end
-function player()                      -- (1) the buttons to hold this frame
- if(not cur or gone(cur) or stall>60) cur,stall,best=pick(),0,999
- if(not cur) return 0
- local d=abs(cur.x-p.x)+abs(cur.y-p.y)
- if d<best then best=d stall=0 else stall+=1 end
- if(stall>6 and stall%20<8) return side -- stuck: sidestep, picked per try
- return (cur.x<p.x-1 and 1 or cur.x>p.x+1 and 2 or 0)+(cur.y<p.y-1 and 4 or cur.y>p.y+1 and 8 or 0)
+function b_player()                      -- (1) the buttons to hold this frame
+ if(not b_cur or b_gone(b_cur) or b_stall>60) b_cur,b_stall,b_best=b_pick(),0,999
+ if(not b_cur) return 0
+ local d=abs(b_cur.x-p.x)+abs(b_cur.y-p.y)
+ if d<b_best then b_best=d b_stall=0 else b_stall+=1 end
+ if(b_stall>6 and b_stall%20<8) return b_side -- stuck: sidestep, picked per try
+ return (b_cur.x<p.x-1 and 1 or b_cur.x>p.x+1 and 2 or 0)+(b_cur.y<p.y-1 and 4 or b_cur.y>p.y+1 and 8 or 0)
 end
-function pick()                        -- (2) your list of goals
- if(random) return rnd(goals)
+function b_pick()                        -- (2) your list of goals
+ if(b_random) return rnd(goals)
  local n,b=nil,999
  for o in all(goals) do local d=abs(o.x-p.x)+abs(o.y-p.y) if(d<b) n,b=o,d end
  return n
 end
-function gone(o) return count(goals,o)==0 end
+function b_gone(o) return count(goals,o)==0 end
 function _init()
  _init0()
  for lv=1,num_levels do
   for r=0,1 do
-   random=r==1
+   b_random=r==1
    local won,secs=0,0
    for try=1,10 do
     load_level(lv) srand(try)          -- (3) start a level, already in play
-    cur,stall,best,held,prev,side=nil,0,999,0,0,2^flr(rnd(4))
+    b_cur,b_stall,b_best,b_held,b_prev,b_side=nil,0,999,0,0,2^flr(rnd(4))
     local f=0
-    while playing() and f<900 do prev=held held=player() _update0() f+=1 end
+    while playing() and f<900 do b_prev=b_held b_held=b_player() _update0() f+=1 b_clk+=1 end
     if(won_level()) won+=1 secs+=f/30  -- (4) playing() and won_level(); 900 frames = give up after 30s
    end
-   printh(lv..(random and " random " or " nearest ")..won.."/10"..(won>0 and " "..flr(secs/won).."s" or ""))
+   printh(lv..(b_random and " random " or " nearest ")..won.."/10"..(won>0 and " "..flr(secs/won).."s" or ""))
   end
  end
  printh("__PICOPILOT_DONE__")
 end
 ```
 
-Give the player everything the CONTROLS teach (hold the button near a thing that needs it, circle a thing that must be circled) and nothing about the PLAN; a player that does not know the controls loses everywhere and tells you nothing. In `_update60` games, replace `_update` and count 60 frames a second.
+Give the player everything the CONTROLS teach (hold the button near a thing that needs it, circle a thing that must be circled) and nothing about the PLAN; a player that does not know the controls loses everywhere and tells you nothing. In `_update60` games, replace `_update` with `_update60` and 30 with 60.
 
 ## Ship it: `picopilot export` and the label splash
 

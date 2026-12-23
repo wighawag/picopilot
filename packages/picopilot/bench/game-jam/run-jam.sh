@@ -102,6 +102,7 @@ secs_left() { echo $(( DEADLINE - $(date +%s) )); }
 # harness regains control to steer + to enforce the deadline. The agent keeps
 # working across turns via session continuation.
 CUT_OFF=0
+TURN_STATUS=0
 TURN_CAP_SECS=420   # 7 min max per turn (steer points are finer-grained than this via elapsed checks)
 
 # Session file locator (pi writes under ~/.pi/agent/sessions/<proj>/<ts>_<id>.jsonl).
@@ -135,7 +136,8 @@ run_turn() { # $1 = message; runs one bounded pi turn in the workdir
     fi
   ) 2>&1 | tail -40
   # pipefail: the pipeline carries timeout's 124.
-  if [ $? -eq 124 ]; then CUT_OFF=1; else CUT_OFF=0; fi
+  TURN_STATUS=$?
+  if [ "$TURN_STATUS" -eq 124 ]; then CUT_OFF=1; else CUT_OFF=0; fi
 }
 
 # --- The jam loop: initial brief, then steer between turns until the deadline ---
@@ -146,15 +148,15 @@ run_turn "$PROMPT"
 # jam). Spot that and use the time: a FRESH agent plays the game without reading
 # its code and its report becomes the next message. When the agent is idle again
 # with nothing new to play, stop early instead of nudging until the deadline.
-cart_hash() { cat "$WORKDIR/main.p8" "$WORKDIR/main.lua" 2>/dev/null | sha256sum; }
+cart_hash() { cat "$WORKDIR/main.p8" "$WORKDIR"/*.lua 2>/dev/null | sha256sum; }
 PLAYTEST_MINUTES=8
 PLAYED_HASH=""
 PLAYTESTS=0
 fresh_playtest() { # writes $ART/playtester.md; fails when there is no report
-  local dir="$ART/playtester" id="jam-player-$$-$PLAYTESTS" prompt sessions="$ART/playtester-session/$PLAYTESTS"
+  local dir="$ART/playtester" id="jam-player-$$-$PLAYTESTS" prompt sessions="$ART/playtester-session/$PLAYTESTS" report="$ART/playtester-$PLAYTESTS.md"
   rm -rf "$dir"; mkdir -p "$dir"
   cp "$WORKDIR/main.p8" "$dir/game.p8"
-  [ -f "$WORKDIR/main.lua" ] && cp "$WORKDIR/main.lua" "$dir/main.lua"
+  cp "$WORKDIR"/*.lua "$dir/" 2>/dev/null
   prompt="$(sed -e "s|__CART__|$dir/game.p8|g" -e "s|__PICOPILOT__|$PICOPILOT_BIN|g" -e "s|__ID__|$id|g" -e "s|__MINUTES__|$((PLAYTEST_MINUTES - 2))|g" "$HERE/playtester.md")"
   ( cd "$dir"
     export PICOPILOT_PLAYTEST_RECORD_DIR="$ART/playtester-plays"
@@ -165,9 +167,10 @@ fresh_playtest() { # writes $ART/playtester.md; fails when there is no report
       timeout 120 pi -p --no-skills --no-context-files --session "$(ls -t "$sessions"/*.jsonl | head -1)" "${MODEL_ARGS[@]}" \
         "Time is up: stop playing. Without using any tool, write your report now, in the form you were given."
     fi
-  ) > "$ART/playtester.md" 2> "$ART/playtester.log"
+  ) > "$report" 2> "$ART/playtester.log"
   node "$PICOPILOT_BIN" playtest stop "$id" >/dev/null 2>&1 || true
-  grep -qi 'verdict' "$ART/playtester.md"
+  # Only a usable report replaces the last one.
+  grep -qi 'verdict' "$report" && cp "$report" "$ART/playtester.md"
 }
 
 IDLE=0
@@ -200,7 +203,8 @@ while [ "$(secs_left)" -gt 0 ]; do
       msg="$(printf 'You have ~%s minute(s) left. Someone who had never seen your game or its code just played it. Their report:\n\n%s\n\nDecide what in it is right, and use the time you have left on that. They play slowly and through screenshots, so do not make the game easier just because they lost.' "$(mins_left)" "$(cat "$ART/playtester.md")")"
     else
       echo "!!! no usable playtester report (see $ART/playtester.log)"
-      continue
+      # A time reminder that is due still goes out.
+      [ -n "$msg" ] || continue
     fi
   elif [ "$IDLE" = "1" ] && [ -z "$msg" ]; then
     echo ">>> [t=${elapsed}s, ~$(mins_left)m left] the agent has finished: stopping early."
@@ -216,9 +220,13 @@ while [ "$(secs_left)" -gt 0 ]; do
     echo ">>> [t=${elapsed}s, ~$(mins_left)m left] continue..."
     run_turn "Keep going on the jam. ~$(mins_left) minute(s) left."
   fi
-  # Idle = a quick turn that changed nothing in the cart.
+  # Idle = a quick turn that changed nothing in the cart. A turn that FAILED (the
+  # provider, the network) is not idle: wait a moment and try again.
   IDLE=0
-  if [ -f "$WORKDIR/main.p8" ] && [ $(( $(date +%s) - turn_start )) -lt 60 ] && [ "$(cart_hash)" = "$hash_before" ]; then IDLE=1; fi
+  if [ "$TURN_STATUS" -ne 0 ] && [ "$CUT_OFF" = "0" ]; then
+    echo "!!! the agent's turn failed (exit $TURN_STATUS), retrying"
+    sleep 15
+  elif [ -f "$WORKDIR/main.p8" ] && [ $(( $(date +%s) - turn_start )) -lt 60 ] && [ "$(cart_hash)" = "$hash_before" ]; then IDLE=1; fi
 done
 
 echo ">>> [DEADLINE] time is up. Capturing the entry..."

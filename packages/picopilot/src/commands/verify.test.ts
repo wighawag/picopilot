@@ -139,6 +139,20 @@ describe('picopilot verify: pass (integrity + tokens both green)', () => {
 		expect(out.warnings).toBeUndefined();
 	});
 
+	it('still passes, without warnings, when a section cannot be read', async () => {
+		writeFileSync(
+			cartPath,
+			`${GOOD_CART.replace('print("hi")', 'spr(1)')}__gfx__\nzz not hex\n`,
+		);
+		const {stdout, exitCode} = await runVerify(() =>
+			stubAdapter(present(false)),
+		);
+		expect(exitCode).toBe(0);
+		const out = JSON.parse(stdout);
+		expect(out.status).toBe('pass');
+		expect(out.warnings).toBeUndefined();
+	});
+
 	it('warns about a silent sfx in an included file, and still passes', async () => {
 		writeFileSync(join(dir, 'main.lua'), 'sfx(3)\n');
 		writeFileSync(
