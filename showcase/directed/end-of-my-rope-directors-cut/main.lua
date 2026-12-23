@@ -8,20 +8,20 @@
 -- w water(w,h) x saw g gate
 -- q pumpkin f rose j rotten stake
 lvls=split([[the long way|the rope bends on posts.;wrong side = too short.;walk back to unwind.|87|60|a,32,76/c,116,60/c,20,60/c,96,116/c,116,96/c,60,24/p,80,100/p,76,72/p,56,68|9
-big dinner|pumpkins make you fat, and;your rope gets shorter!;hold ❎ to start over.|70|60|a,24,68/q,60,68/q,84,40/q,88,100|6
+big dinner|pumpkins make you fat, and;your rope gets shorter!;hold ❎ to start over.|75|60|a,24,68/q,60,68/q,84,40/q,88,100|6
 straw man|circle a scarecrow once;with your rope;to pull it down.|80|70|a,28,68/s,76,46/s,76,94/c,112,68/c,48,24|10
 guard dog|a tight rope trips dogs!;run rings, then turn back!;hold 🅾️ to pull it tight.|50|80|a,64,68/d,112,22,3/c,30,42/c,98,96/c,28,96|22
-second helping|five steps ahead, please.;which one do you;want to eat last?|68|60|a,48,56/q,100,80/q,12,104/q,52,36/q,112,24/p,104,104/p,28,76|12
+second helping|five steps ahead, please.;which one do you;want to eat last?|76|60|a,48,56/q,100,80/q,12,104/q,52,36/q,112,24/p,104,104/p,28,76|12
 rose garden|a tight rope cuts roses.;cut one and you lose.;a slack rope is harmless.|83|60|a,20,96/c,104,100/c,40,52/c,24,24/c,100,64/f,104,36/f,84,28/f,76,100/f,56,92/p,56,68/p,12,68|9
 rotten luck|bump a stake to be tied;to it. the grey ones;snap when you leave.|69|80|a,24,116/c,24,48/c,108,112/c,104,24/c,96,76/j,28,72/j,32,24/j,48,104|12
 sleeping dogs|tight ropes ring bells, and;bells wake dogs. milk needs;a tight rope. careful!|93|70|a,20,68/p,52,48/p,52,88/b,72,68/b,88,40/b,88,96/z,100,56/z,100,84/m,72,40/m,72,96/c,112,68/c,108,28/c,108,108|9
 two's a pack|a rope bent round posts;makes a fence.;tire out both dogs.|62|120|a,64,68/p,40,48/p,88,88/d,14,20,2/d,114,118,2/c,26,30/c,102,106/c,104,40/c,24,96|30
-thorny path|three pumpkins.;one order works.;mind the roses.|88|60|a,28,44/q,84,116/q,104,24/q,56,96/f,32,112/f,12,100/f,76,60/p,84,96/p,116,40|11
-pumpkin soup|sweep a tight rope over;the pails to spill them.;a short rope won't reach.|65|80|a,72,80/q,72,100/q,112,36/q,36,68/m,44,104/m,20,44/j,16,80|11
-straw supper|a scarecrow eats rope, but;it can also save you some.;when should it fall?|93|80|a,24,76/q,112,112/q,104,24/q,80,56/s,60,72/s,80,108/f,28,32|14
-one way home|two grey stakes, three;pumpkins, one way;to do it.|76|80|a,36,76/q,112,36/q,20,56/q,60,32/j,112,72/j,48,116|14
+thorny path|three pumpkins.;one order works.;mind the roses.|90|60|a,28,44/q,84,116/q,104,24/q,56,96/f,32,112/f,12,100/f,76,60/p,84,96/p,116,40|11
+pumpkin soup|sweep a tight rope over;the pails to spill them.;a short rope won't reach.|78|80|a,72,80/q,72,100/q,112,36/q,36,68/m,44,104/m,20,44/j,16,80|11
+straw supper|which scarecrow is in your;way? which pumpkin will be;out of reach later?|81|80|a,56,96/q,76,48/q,100,116/q,108,32/s,100,68/s,28,92|14
+one way home|two grey stakes, three;pumpkins. only one;of them can go first.|84|80|a,88,108/q,116,100/q,16,56/q,28,28/j,108,68/j,44,112|14
 sheepdog trials|three dogs, two roses.;pull tight in the;right place.|58|120|a,64,68/p,40,68/p,88,68/d,14,20,2/d,114,20,2/d,64,118,2/f,64,34/f,64,102|17
-harvest moon|five pumpkins.;the shortest rope;on the farm.|58|90|a,40,72/q,92,40/q,16,60/q,60,64/q,84,104/q,20,36/p,112,68/p,44,32|11
+harvest moon|five pumpkins.;the shortest rope;on the farm.|63|90|a,40,72/q,92,40/q,16,60/q,60,64/q,84,104/q,20,36/p,112,68/p,44,32|11
 end of my rope|saw through the rope! hold;it tight on both blades,;then run for the gate.|66|120|a,30,68/x,58,34/x,58,102/p,54,68/z,92,30/z,92,68/z,92,106/d,14,20/w,74,44,8,48/g,122,68/f,30,40/f,30,96|18]],"\n")
 
 function ang(p,x,y) return atan2(x-p.x,y-p.y) end
@@ -135,7 +135,7 @@ function load_lv(n)
  lv=n
  local f=split(lvls[n],"|",false)
  name,hint,len,time0,par=f[1],split(f[2],";"),tonum(f[3]),f[4]*30,f[6]*10
- len0,moved,quit=len,false,0
+ len0,moved,quit,reel=len,false,0,false
  dusk=time0
  posts,items,dogs,water,parts,floats={},{},{},{},{},{}
  saws,gate,free={},nil,false
@@ -253,7 +253,13 @@ function movegoat()
  local x,y=mid(5,ox+dx*sp,122),mid(15,oy+dy*sp,122)
  if(inwater(x,oy,3)) x=ox
  if(inwater(x,y,3)) y=oy
- local cap=free and 0 or max(lock or len,used())
+ -- a rope a pumpkin just shortened
+ -- reels the goat in, every other
+ -- frame so he can still step free
+ local u=free and 0 or used()
+ if(u<=len+.5) reel=false
+ local cap=max(lock or len,reel and dusk%2<1 and u-1.5 or u)
+ if(free) cap=0
  for i=1,3 do
   for q in all(posts) do
    local d=dist(x,y,q.x,q.y)
@@ -346,7 +352,8 @@ function play()
   if o.k=="q" then
    if d<8 then
     del(items,o) goal(o.x,o.y,"burp!") burst(o.x,o.y,9,16)
-    sfx(0,3) shake=3 len-=10
+    sfx(0,3) shake=3 len-=10 reel=true
+    if(lock) lock=min(lock,len)
    end
   elseif o.k=="f" then
    if(ropehit(o.x,o.y,3)) burst(o.x,o.y,8,20) return lose("you cut the farmer's roses.")

@@ -5,7 +5,7 @@ A harder version of the 50-minute jam entry in `showcase/tether/50min/end-of-my-
 ## What changed
 
 - 16 fields, most of them new. The puzzle fields give you about 4 to 8 pixels more rope than the shortest that works.
-- **Pumpkins** shorten your rope by 10 when eaten, so the order matters. **Roses** end the field if a tight rope crosses them. **Grey stakes** snap when you leave them, so each is used once.
+- **Pumpkins** shorten your rope by 10 when eaten, so the order matters. The shorter rope reels the goat in: without that, a goat already at full stretch could keep the old reach, and three fields could only be won through that quirk. **Roses** end the field if a tight rope crosses them. **Grey stakes** snap when you leave them, so each is used once.
 - Dogs are about 40% faster and get up sooner.
 - Each field has a gold time. The sun waits for your first step on fields without dogs. Hold X to start over (only O bites the rope now).
 

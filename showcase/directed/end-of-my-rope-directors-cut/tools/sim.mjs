@@ -53,7 +53,7 @@ export class Sim {
 		s.cut = 0;
 		s.left = 0;
 		s.lock = null;
-		s.tight = s.bite = false;
+		s.tight = s.bite = s.reel = false;
 		s.mode = 'play';
 		s.trips = 0;
 		s.why = '';
@@ -234,7 +234,16 @@ export class Sim {
 			y = mid(15, oy + dy * 1.5, 122);
 		if (this.inwater(x, oy, 3)) x = ox;
 		if (this.inwater(x, y, 3)) y = oy;
-		const cap = this.free ? 0 : Math.max(this.lock ?? this.len, this.used());
+		const u = this.free ? 0 : this.used();
+		// A rope a pumpkin just shortened reels the goat in, every other frame so he
+		// can still step free.
+		if (u <= this.len + 0.5) this.reel = false;
+		const cap = this.free
+			? 0
+			: Math.max(
+					this.lock ?? this.len,
+					this.reel && this.dusk % 2 < 1 ? u - 1.5 : u,
+				);
 		let hitch = null;
 		for (let i = 0; i < 3; i++) {
 			for (const q of this.posts) {
@@ -328,7 +337,11 @@ export class Sim {
 				if (d < 8) {
 					this.items = this.items.filter((i) => i !== o);
 					this.left--;
-					if (o.k === 'q') this.len -= 10;
+					if (o.k === 'q') {
+						this.len -= 10;
+						this.reel = true;
+						if (this.lock !== null) this.lock = Math.min(this.lock, this.len);
+					}
 				}
 			} else if (o.k === 'm') {
 				if (this.ropehit(o.x, o.y, 3)) {

@@ -35,7 +35,7 @@ while (Date.now() < end) {
 	const L = ['x', '', 130, 90, out.join('/')];
 	const m = minRope(L, 3);
 	if (!m || m > 118) continue;
-	L[2] = m + 4;
+	L[2] = m + 6;
 	if ([1, 2, 3].some((s) => naive(L, 3, s))) continue;
 	const sol = solve(L, 3, {max: 60000});
 	if (!sol.ok || sol.frames < 150) continue;
